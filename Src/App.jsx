@@ -31,6 +31,12 @@ const emptyProduct = {
   low_stock_alert: "5"
 };
 
+const emptyCustomer = {
+  name: "",
+  phone: "",
+  address: ""
+};
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [checking, setChecking] = useState(true);
@@ -69,6 +75,16 @@ export default function App() {
   const [productForm, setProductForm] = useState(emptyProduct);
   const [productSearch, setProductSearch] = useState("");
 
+  const [customers, setCustomers] = useState([]);
+  const [customerLoading, setCustomerLoading] = useState(false);
+  const [customerSaving, setCustomerSaving] = useState(false);
+  const [customerError, setCustomerError] = useState("");
+  const [customerMessage, setCustomerMessage] = useState("");
+  const [showCustomerForm, setShowCustomerForm] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState(null);
+  const [customerForm, setCustomerForm] = useState(emptyCustomer);
+  const [customerSearch, setCustomerSearch] = useState("");
+
   const [stats, setStats] = useState({
     companies: "—",
     customers: "—",
@@ -101,6 +117,7 @@ export default function App() {
           setProfile(null);
           setCompanies([]);
           setProducts([]);
+          setCustomers([]);
         }
       }
     );
@@ -124,6 +141,12 @@ export default function App() {
   useEffect(() => {
     if (page === "Inventory" && profile?.role === "company_admin") {
       loadProducts();
+    }
+  }, [page, profile]);
+
+  useEffect(() => {
+    if (page === "Customers" && profile?.role === "company_admin") {
+      loadCustomers();
     }
   }, [page, profile]);
 
@@ -378,7 +401,9 @@ export default function App() {
       if (result.error) throw result.error;
 
       setProductMessage(
-        editingProduct ? "Product updated successfully." : "Product added successfully."
+        editingProduct
+          ? "Product updated successfully."
+          : "Product added successfully."
       );
 
       setShowProductForm(false);
@@ -413,6 +438,132 @@ export default function App() {
     }
   }
 
+  async function loadCustomers() {
+    if (!profile?.company_id) {
+      setCustomerError("Company workspace was not found.");
+      return;
+    }
+
+    setCustomerLoading(true);
+    setCustomerError("");
+
+    const { data, error: e } = await supabase
+      .from("biz_customers")
+      .select("*")
+      .eq("company_id", profile.company_id)
+      .order("created_at", { ascending: false });
+
+    if (e) {
+      setCustomerError(e.message);
+      setCustomers([]);
+    } else {
+      setCustomers(data || []);
+    }
+
+    setCustomerLoading(false);
+  }
+
+  function openNewCustomerForm() {
+    setEditingCustomer(null);
+    setCustomerForm(emptyCustomer);
+    setCustomerError("");
+    setCustomerMessage("");
+    setShowCustomerForm(true);
+  }
+
+  function editCustomer(customer) {
+    setEditingCustomer(customer);
+
+    setCustomerForm({
+      name: customer.name || "",
+      phone: customer.phone || "",
+      address: customer.address || ""
+    });
+
+    setCustomerError("");
+    setCustomerMessage("");
+    setShowCustomerForm(true);
+  }
+
+  async function saveCustomer(e) {
+    e.preventDefault();
+
+    if (profile?.role !== "company_admin" || !profile?.company_id) {
+      setCustomerError("Only a company administrator can manage customers.");
+      return;
+    }
+
+    if (!customerForm.name.trim()) {
+      setCustomerError("Customer name is required.");
+      return;
+    }
+
+    const customerData = {
+      company_id: profile.company_id,
+      name: customerForm.name.trim(),
+      phone: customerForm.phone.trim() || null,
+      address: customerForm.address.trim() || null
+    };
+
+    setCustomerSaving(true);
+    setCustomerError("");
+    setCustomerMessage("");
+
+    try {
+      let result;
+
+      if (editingCustomer) {
+        result = await supabase
+          .from("biz_customers")
+          .update(customerData)
+          .eq("id", editingCustomer.id)
+          .eq("company_id", profile.company_id);
+      } else {
+        result = await supabase
+          .from("biz_customers")
+          .insert(customerData);
+      }
+
+      if (result.error) throw result.error;
+
+      setCustomerMessage(
+        editingCustomer
+          ? "Customer updated successfully."
+          : "Customer added successfully."
+      );
+
+      setCustomerForm(emptyCustomer);
+      setEditingCustomer(null);
+      setShowCustomerForm(false);
+
+      await loadCustomers();
+    } catch (err) {
+      setCustomerError(err?.message || "Could not save customer.");
+    } finally {
+      setCustomerSaving(false);
+    }
+  }
+
+  async function deleteCustomer(customer) {
+    if (!window.confirm(`Delete "${customer.name}"?`)) return;
+
+    setCustomerError("");
+    setCustomerMessage("");
+
+    const { error: e } = await supabase
+      .from("biz_customers")
+      .delete()
+      .eq("id", customer.id)
+      .eq("company_id", profile.company_id);
+
+    if (e) {
+      setCustomerError(e.message);
+    } else {
+      setCustomerMessage("Customer deleted successfully.");
+      await loadCustomers();
+    }
+  }
+
   async function signIn(e) {
     e.preventDefault();
     setBusy(true);
@@ -438,6 +589,7 @@ export default function App() {
     setProfile(null);
     setCompanies([]);
     setProducts([]);
+    setCustomers([]);
     setProfileError("");
   }
 
@@ -508,6 +660,12 @@ export default function App() {
       .includes(productSearch.toLowerCase())
   );
 
+  const filteredCustomers = customers.filter(customer =>
+    `${customer.name || ""} ${customer.phone || ""}`
+      .toLowerCase()
+      .includes(customerSearch.toLowerCase())
+  );
+
   return (
     <div className="app-shell">
       {mobileOpen && (
@@ -541,6 +699,8 @@ export default function App() {
                 setCompanyError("");
                 setProductMessage("");
                 setProductError("");
+                setCustomerMessage("");
+                setCustomerError("");
               }}
             >
               <Icon size={18} />
@@ -973,6 +1133,153 @@ export default function App() {
                               className="outline"
                               title="Delete product"
                               onClick={() => deleteProduct(product)}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </article>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          ) : page === "Customers" ? (
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h3>Customer Management</h3>
+                  <p className="muted">
+                    Manage your business customers and their contact details.
+                  </p>
+                </div>
+
+                {profile?.role === "company_admin" && (
+                  <button className="primary" onClick={openNewCustomerForm}>
+                    <Plus size={17} /> Add Customer
+                  </button>
+                )}
+              </div>
+
+              {profile?.role !== "company_admin" ? (
+                <div className="error">
+                  Customers are managed from a company administrator account.
+                </div>
+              ) : (
+                <>
+                  {customerMessage && <div className="status">{customerMessage}</div>}
+                  {customerError && <div className="error">{customerError}</div>}
+
+                  {showCustomerForm && (
+                    <form className="company-form" onSubmit={saveCustomer}>
+                      <h3>{editingCustomer ? "Edit Customer" : "Add New Customer"}</h3>
+
+                      <label>Customer Name *</label>
+                      <input
+                        value={customerForm.name}
+                        onChange={e => setCustomerForm({
+                          ...customerForm,
+                          name: e.target.value
+                        })}
+                        placeholder="Enter customer name"
+                        required
+                      />
+
+                      <label>Phone Number</label>
+                      <input
+                        type="tel"
+                        value={customerForm.phone}
+                        onChange={e => setCustomerForm({
+                          ...customerForm,
+                          phone: e.target.value
+                        })}
+                        placeholder="Enter phone number"
+                      />
+
+                      <label>Address</label>
+                      <input
+                        value={customerForm.address}
+                        onChange={e => setCustomerForm({
+                          ...customerForm,
+                          address: e.target.value
+                        })}
+                        placeholder="Enter customer address"
+                      />
+
+                      <div className="form-actions">
+                        <button className="primary" type="submit" disabled={customerSaving}>
+                          <Save size={16} />
+                          {customerSaving
+                            ? "Saving..."
+                            : editingCustomer
+                              ? "Update Customer"
+                              : "Save Customer"}
+                        </button>
+
+                        <button
+                          className="outline"
+                          type="button"
+                          onClick={() => {
+                            setShowCustomerForm(false);
+                            setEditingCustomer(null);
+                            setCustomerForm(emptyCustomer);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div className="companies-list">
+                    <div className="panel-head">
+                      <h3>Customers ({customers.length})</h3>
+
+                      <button
+                        className="outline"
+                        onClick={loadCustomers}
+                        disabled={customerLoading}
+                      >
+                        <RefreshCw size={15} /> Refresh
+                      </button>
+                    </div>
+
+                    <input
+                      value={customerSearch}
+                      onChange={e => setCustomerSearch(e.target.value)}
+                      placeholder="Search customer name or phone..."
+                    />
+
+                    {customerLoading ? (
+                      <p className="muted">Loading customers...</p>
+                    ) : filteredCustomers.length === 0 ? (
+                      <p className="muted">
+                        No customers found. Add your first customer.
+                      </p>
+                    ) : (
+                      filteredCustomers.map(customer => (
+                        <article className="profile-line" key={customer.id}>
+                          <div className="profile-icon"><Users /></div>
+
+                          <div style={{flex: 1, minWidth: 0}}>
+                            <b>{customer.name}</b>
+                            <small>{customer.phone || "No phone number"}</small>
+                            <small>{customer.address || "No address"}</small>
+                          </div>
+
+                          <div style={{display: "flex", gap: 8}}>
+                            <button
+                              className="outline"
+                              title="Edit customer"
+                              onClick={() => editCustomer(customer)}
+                            >
+                              <Pencil size={16} />
+                            </button>
+
+                            <button
+                              className="outline"
+                              title="Delete customer"
+                              onClick={() => deleteCustomer(customer)}
                             >
                               <Trash2 size={16} />
                             </button>
