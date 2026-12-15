@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Building2, Users, Package, ShoppingCart, HandCoins,
   Truck, FileText, BarChart3, Settings, LogOut, Menu, X, Search,
   Bell, RefreshCw, ShieldCheck, Wallet, CircleDollarSign, Plus,
-  Building, Pencil, Trash2, Save, Minus, Printer, Eye
+  Building, Pencil, Trash2, Save, Minus, Printer, Eye, History
 } from "lucide-react";
 import { supabase } from "./lib/Supabase.js";
 
@@ -98,6 +98,20 @@ export default function App() {
   const [invoiceSearch, setInvoiceSearch] = useState("");
   const [selectedInvoice, setSelectedInvoice] = useState(null);
 
+  // DEBTS
+  const [debts, setDebts] = useState([]);
+  const [debtsLoading, setDebtsLoading] = useState(false);
+  const [debtsError, setDebtsError] = useState("");
+  const [debtsMessage, setDebtsMessage] = useState("");
+  const [debtSearch, setDebtSearch] = useState("");
+  const [selectedDebt, setSelectedDebt] = useState(null);
+  const [debtPayments, setDebtPayments] = useState([]);
+  const [paymentsLoading, setPaymentsLoading] = useState(false);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("Cash");
+  const [paymentNote, setPaymentNote] = useState("");
+  const [paymentSaving, setPaymentSaving] = useState(false);
+
   const [stats, setStats] = useState({
     companies: "—", customers: "—", products: "—", sales: "—"
   });
@@ -110,7 +124,6 @@ export default function App() {
   function invoiceStatus(sale) {
     const balance = Number(sale.balance || 0);
     const paid = Number(sale.paid_amount || 0);
-
     if (balance <= 0) return "Paid";
     if (paid > 0) return "Partially Paid";
     return "Unpaid";
@@ -119,6 +132,11 @@ export default function App() {
   function customerName(sale) {
     return customers.find(c => c.id === sale.customer_id)?.name ||
       "Walk-in / No Customer";
+  }
+
+  function debtCustomerName(debt) {
+    return customers.find(c => c.id === debt.customer_id)?.name ||
+      "Unknown Customer";
   }
 
   useEffect(() => {
@@ -146,7 +164,9 @@ export default function App() {
           setCustomers([]);
           setSuppliers([]);
           setSales([]);
+          setDebts([]);
           setSelectedInvoice(null);
+          setSelectedDebt(null);
         }
       }
     );
@@ -168,10 +188,14 @@ export default function App() {
     if (page === "Suppliers" && profile?.role === "company_admin") loadSuppliers();
 
     if (
-      (page === "Sales" || page === "Invoices") &&
+      ["Sales", "Invoices", "Debts"].includes(page) &&
       profile?.role === "company_admin"
     ) {
       loadSalesPage();
+    }
+
+    if (page === "Debts" && profile?.role === "company_admin") {
+      loadDebts();
     }
   }, [page, profile]);
 
@@ -250,11 +274,7 @@ export default function App() {
       return;
     }
 
-    if (
-      !companyForm.name.trim() ||
-      !companyForm.email.trim() ||
-      !companyForm.password
-    ) {
+    if (!companyForm.name.trim() || !companyForm.email.trim() || !companyForm.password) {
       setCompanyError("Company name, Gmail and password are required.");
       return;
     }
@@ -282,10 +302,8 @@ export default function App() {
         });
 
       if (registerError || result?.error || !result?.success) {
-        let message = result?.details ||
-          result?.error ||
-          registerError?.message ||
-          "Company registration failed.";
+        let message = result?.details || result?.error ||
+          registerError?.message || "Company registration failed.";
 
         if (registerError?.context) {
           try {
@@ -731,13 +749,131 @@ export default function App() {
     setSalesLoading(false);
   }
 
+  // DEBT MANAGEMENT
+  async function loadDebts() {
+    if (!profile?.company_id) return;
+
+    setDebtsLoading(true);
+    setDebtsError("");
+
+    const { data, error: e } = await supabase
+      .from("biz_debts")
+      .select("*")
+      .eq("company_id", profile.company_id)
+      .order("created_at", { ascending: false });
+
+    if (e) {
+      setDebtsError(e.message);
+      setDebts([]);
+    } else {
+      setDebts(data || []);
+    }
+
+    setDebtsLoading(false);
+  }
+
+  async function openDebt(debt) {
+    setSelectedDebt(debt);
+    setPaymentAmount("");
+    setPaymentMethod("Cash");
+    setPaymentNote("");
+    setDebtPayments([]);
+    setDebtsError("");
+    setPaymentsLoading(true);
+
+    const { data, error: e } = await supabase
+      .from("biz_debt_payments")
+      .select("*")
+      .eq("company_id", profile.company_id)
+      .eq("debt_id", debt.id)
+      .order("created_at", { ascending: false });
+
+    if (e) {
+      setDebtsError(e.message);
+    } else {
+      setDebtPayments(data || []);
+    }
+
+    setPaymentsLoading(false);
+  }
+
+  async function saveDebtPayment(e) {
+    e.preventDefault();
+
+    if (!selectedDebt?.sale_id) {
+      setDebtsError("This debt is not linked to a sale and cannot be paid here.");
+      return;
+    }
+
+    const amount = Number(paymentAmount);
+    const balance = Number(selectedDebt.balance || 0);
+
+    if (!Number.isFinite(amount) || amount <= 0 || amount > balance) {
+      setDebtsError("Enter a valid payment amount not exceeding the remaining debt.");
+      return;
+    }
+
+    setPaymentSaving(true);
+    setDebtsError("");
+    setDebtsMessage("");
+
+    try {
+      const { data, error: rpcError } = await supabase.rpc(
+        "record_biz_debt_payment",
+        {
+          p_sale_id: selectedDebt.sale_id,
+          p_amount: amount,
+          p_payment_method: paymentMethod,
+          p_note: paymentNote.trim() || null
+        }
+      );
+
+      if (rpcError) throw rpcError;
+      if (!data?.success) throw new Error("Payment could not be saved.");
+
+      setDebtsMessage("Debt payment saved successfully.");
+      setPaymentAmount("");
+      setPaymentNote("");
+
+      await loadDebts();
+      await loadSalesPage();
+      await loadDashboard();
+
+      const { data: updatedDebt, error: debtError } = await supabase
+        .from("biz_debts")
+        .select("*")
+        .eq("id", selectedDebt.id)
+        .eq("company_id", profile.company_id)
+        .single();
+
+      if (debtError) throw debtError;
+
+      setSelectedDebt(updatedDebt);
+
+      const { data: paymentRows, error: historyError } = await supabase
+        .from("biz_debt_payments")
+        .select("*")
+        .eq("company_id", profile.company_id)
+        .eq("debt_id", updatedDebt.id)
+        .order("created_at", { ascending: false });
+
+      if (historyError) throw historyError;
+      setDebtPayments(paymentRows || []);
+    } catch (err) {
+      setDebtsError(err?.message || "Could not save debt payment.");
+    } finally {
+      setPaymentSaving(false);
+    }
+  }
+
   const saleGrossTotal = saleItems.reduce((sum, item) => {
     return sum + Number(item.unit_price || 0) * Number(item.quantity || 0);
   }, 0);
 
   const salePaidAmount = Number(salePaid || 0);
-  const saleDiscount = Math.max(0, saleGrossTotal - salePaidAmount);
-  const saleFinalTotal = salePaidAmount;
+  const saleDiscount = 0;
+  const saleFinalTotal = saleGrossTotal;
+  const saleRemaining = Math.max(0, saleGrossTotal - salePaidAmount);
 
   function addSaleProduct(product) {
     if (Number(product.stock_quantity) <= 0) {
@@ -753,9 +889,7 @@ export default function App() {
 
       if (existing) {
         if (existing.quantity >= Number(product.stock_quantity)) {
-          setSalesError(
-            `Only ${product.stock_quantity} units of ${product.name} are available.`
-          );
+          setSalesError(`Only ${product.stock_quantity} units of ${product.name} are available.`);
           return current;
         }
 
@@ -789,9 +923,7 @@ export default function App() {
     }
 
     if (quantity > Number(product.stock_quantity)) {
-      setSalesError(
-        `Only ${product.stock_quantity} units are available for ${product.name}.`
-      );
+      setSalesError(`Only ${product.stock_quantity} units are available for ${product.name}.`);
       return;
     }
 
@@ -842,12 +974,20 @@ export default function App() {
     if (
       salePaid === "" ||
       !Number.isFinite(paid) ||
-      paid <= 0 ||
+      paid < 0 ||
       paid > saleGrossTotal
     ) {
-      setSalesError(
-        "Enter the amount received. It must be greater than 0 and not exceed the original total."
-      );
+      setSalesError("Enter a valid amount received. It cannot exceed the sale total.");
+      return;
+    }
+
+    if (paid === 0 && !saleCustomer) {
+      setSalesError("Select a customer when making a fully unpaid sale.");
+      return;
+    }
+
+    if (paid < saleGrossTotal && !saleCustomer) {
+      setSalesError("Select a customer for a credit sale.");
       return;
     }
 
@@ -855,9 +995,7 @@ export default function App() {
       const product = products.find(p => p.id === item.product_id);
 
       if (!product || item.quantity > Number(product.stock_quantity)) {
-        setSalesError(
-          `Stock is not enough for ${product?.name || "one product"}. Refresh and try again.`
-        );
+        setSalesError(`Stock is not enough for ${product?.name || "one product"}. Refresh and try again.`);
         return;
       }
     }
@@ -883,9 +1021,7 @@ export default function App() {
       );
 
       if (rpcError) throw rpcError;
-      if (!data?.success) {
-        throw new Error("Sale could not be completed.");
-      }
+      if (!data?.success) throw new Error("Sale could not be completed.");
 
       setLastReceipt(data);
       setSalesMessage("Sale completed successfully. Invoice created automatically.");
@@ -897,6 +1033,7 @@ export default function App() {
 
       await loadSalesPage();
       await loadDashboard();
+      await loadDebts();
     } catch (err) {
       setSalesError(err?.message || "Could not complete sale.");
     } finally {
@@ -910,9 +1047,6 @@ export default function App() {
     const date = sale.created_at
       ? new Date(sale.created_at).toLocaleString()
       : "—";
-
-    const originalTotal =
-      Number(sale.total_amount || 0) + Number(sale.discount_amount || 0);
 
     const printWindow = window.open("", "_blank");
 
@@ -928,41 +1062,24 @@ export default function App() {
         <title>Invoice ${sale.receipt_number || ""}</title>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
-          body {
-            font-family: Arial, sans-serif;
-            color: #172033;
-            padding: 35px;
-            max-width: 800px;
-            margin: auto;
-          }
-          .top {
-            display: flex;
-            justify-content: space-between;
-            border-bottom: 2px solid #172033;
-            padding-bottom: 20px;
-          }
-          h1 { margin: 0; font-size: 28px; }
-          .muted { color: #64748b; }
-          .details { margin: 30px 0; line-height: 1.8; }
-          table { width: 100%; border-collapse: collapse; margin-top: 25px; }
-          td { padding: 12px 8px; border-bottom: 1px solid #ddd; }
-          .right { text-align: right; }
-          .total { font-weight: bold; font-size: 18px; }
-          .status { margin-top: 20px; font-weight: bold; }
-          .footer { margin-top: 55px; text-align: center; color: #64748b; }
-          @media print { button { display: none; } body { padding: 10px; } }
+          body { font-family: Arial,sans-serif;color:#172033;padding:35px;max-width:800px;margin:auto; }
+          .top { display:flex;justify-content:space-between;border-bottom:2px solid #172033;padding-bottom:20px; }
+          h1 { margin:0;font-size:28px; }
+          .muted { color:#64748b; }
+          .details { margin:30px 0;line-height:1.8; }
+          table { width:100%;border-collapse:collapse;margin-top:25px; }
+          td { padding:12px 8px;border-bottom:1px solid #ddd; }
+          .right { text-align:right; }
+          .total { font-weight:bold;font-size:18px; }
+          .status { margin-top:20px;font-weight:bold; }
+          .footer { margin-top:55px;text-align:center;color:#64748b; }
+          @media print { body { padding:10px; } }
         </style>
       </head>
       <body>
         <div class="top">
-          <div>
-            <h1>DALXE CREATIVE</h1>
-            <p class="muted">Business Invoice</p>
-          </div>
-          <div class="right">
-            <h2>INVOICE</h2>
-            <b>${sale.receipt_number || "Sale"}</b>
-          </div>
+          <div><h1>DALXE CREATIVE</h1><p class="muted">Business Invoice</p></div>
+          <div class="right"><h2>INVOICE</h2><b>${sale.receipt_number || "Sale"}</b></div>
         </div>
         <div class="details">
           <b>Customer:</b> ${customer}<br>
@@ -970,22 +1087,14 @@ export default function App() {
           <b>Invoice number:</b> ${sale.receipt_number || "—"}
         </div>
         <table>
-          <tr><td>Original Total</td><td class="right">${money(originalTotal)}</td></tr>
+          <tr><td>Total</td><td class="right">${money(sale.total_amount)}</td></tr>
           <tr><td>Discount</td><td class="right">${money(sale.discount_amount)}</td></tr>
-          <tr><td>Final Total</td><td class="right">${money(sale.total_amount)}</td></tr>
           <tr><td>Amount Paid</td><td class="right">${money(sale.paid_amount)}</td></tr>
           <tr class="total"><td>Remaining Balance</td><td class="right">${money(sale.balance)}</td></tr>
         </table>
         <p class="status">Payment Status: ${status}</p>
-        <div class="footer">
-          Thank you for your business.<br>
-          DALXE CREATIVE
-        </div>
-        <script>
-          window.onload = function() {
-            window.print();
-          };
-        <\/script>
+        <div class="footer">Thank you for your business.<br>DALXE CREATIVE</div>
+        <script>window.onload = function() { window.print(); };</script>
       </body>
       </html>
     `);
@@ -1021,16 +1130,14 @@ export default function App() {
     setCustomers([]);
     setSuppliers([]);
     setSales([]);
+    setDebts([]);
     setSelectedInvoice(null);
+    setSelectedDebt(null);
     setProfileError("");
   }
 
   if (checking) {
-    return (
-      <div className="loading">
-        DALXE CREATIVE <span>Loading...</span>
-      </div>
-    );
+    return <div className="loading">DALXE CREATIVE <span>Loading...</span></div>;
   }
 
   if (!session) {
@@ -1040,41 +1147,28 @@ export default function App() {
           <div className="brand-mark">D</div>
           <p className="eyebrow">BUSINESS MANAGEMENT PLATFORM</p>
           <h1>Welcome to <span>DALXE</span></h1>
-          <p className="muted">
-            Sign in to manage your business workspace.
-          </p>
+          <p className="muted">Sign in to manage your business workspace.</p>
 
           <form onSubmit={signIn}>
             <label>Email address</label>
-            <input
-              type="email"
-              value={email}
+            <input type="email" value={email}
               onChange={e => setEmail(e.target.value)}
-              placeholder="Enter your Gmail"
-              autoComplete="email"
-              required
-            />
+              placeholder="Enter your Gmail" autoComplete="email" required />
 
             <label>Password</label>
-            <input
-              type="password"
-              value={password}
+            <input type="password" value={password}
               onChange={e => setPassword(e.target.value)}
               placeholder="Enter your password"
-              autoComplete="current-password"
-              required
-            />
+              autoComplete="current-password" required />
 
             {error && <div className="error">{error}</div>}
-
             <button className="primary full" disabled={busy}>
               {busy ? "Signing in..." : "Sign in"}
             </button>
           </form>
 
           <p className="login-foot">
-            <ShieldCheck size={15} />
-            Secure access powered by Supabase
+            <ShieldCheck size={15}/> Secure access powered by Supabase
           </p>
         </section>
       </main>
@@ -1090,56 +1184,49 @@ export default function App() {
 
   const filteredProducts = products.filter(product =>
     `${product.name || ""} ${product.sku || ""}`
-      .toLowerCase()
-      .includes(productSearch.toLowerCase())
+      .toLowerCase().includes(productSearch.toLowerCase())
   );
 
   const filteredCustomers = customers.filter(customer =>
     `${customer.name || ""} ${customer.phone || ""}`
-      .toLowerCase()
-      .includes(customerSearch.toLowerCase())
+      .toLowerCase().includes(customerSearch.toLowerCase())
   );
 
   const filteredSuppliers = suppliers.filter(supplier =>
     `${supplier.name || ""} ${supplier.phone || ""}`
-      .toLowerCase()
-      .includes(supplierSearch.toLowerCase())
+      .toLowerCase().includes(supplierSearch.toLowerCase())
   );
 
   const availableSaleProducts = products.filter(product =>
     Number(product.stock_quantity) > 0 &&
     `${product.name || ""} ${product.sku || ""}`
-      .toLowerCase()
-      .includes(saleSearch.toLowerCase())
+      .toLowerCase().includes(saleSearch.toLowerCase())
   );
 
   const filteredInvoices = sales.filter(sale => {
-    const customer = customerName(sale);
-    const text = `
-      ${sale.receipt_number || ""}
-      ${customer}
-      ${invoiceStatus(sale)}
-    `.toLowerCase();
-
+    const text = `${sale.receipt_number || ""} ${customerName(sale)} ${invoiceStatus(sale)}`.toLowerCase();
     return text.includes(invoiceSearch.toLowerCase());
   });
 
+  const filteredDebts = debts.filter(debt => {
+    const sale = sales.find(s => s.id === debt.sale_id);
+    const text = `${debtCustomerName(debt)} ${debt.description || ""} ${sale?.receipt_number || ""} ${debt.status || ""}`.toLowerCase();
+    return text.includes(debtSearch.toLowerCase());
+  });
+
+  const totalDebtBalance = debts.reduce((sum, d) => sum + Number(d.balance || 0), 0);
+  const totalDebtPaid = debts.reduce((sum, d) => sum + Number(d.paid_amount || 0), 0);
+  const unpaidDebts = debts.filter(d => Number(d.balance || 0) > 0);
+
   return (
     <div className="app-shell">
-      {mobileOpen && (
-        <div className="scrim" onClick={() => setMobileOpen(false)} />
-      )}
+      {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
 
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
         <div className="brand">
           <div className="brand-mark small">D</div>
-          <div>
-            <b>DALXE</b>
-            <small>CREATIVE</small>
-          </div>
-          <button className="close-menu" onClick={() => setMobileOpen(false)}>
-            <X />
-          </button>
+          <div><b>DALXE</b><small>CREATIVE</small></div>
+          <button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button>
         </div>
 
         <div className="workspace-label">WORKSPACE</div>
@@ -1162,47 +1249,34 @@ export default function App() {
                 setSupplierError("");
                 setSalesMessage("");
                 setSalesError("");
+                setDebtsMessage("");
+                setDebtsError("");
                 setSelectedInvoice(null);
+                setSelectedDebt(null);
               }}
             >
-              <Icon size={18} />
-              <span>{label}</span>
+              <Icon size={18}/><span>{label}</span>
             </button>
           ))}
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="secure">
-            <ShieldCheck size={17} />
-            <span>Protected workspace</span>
-          </div>
+          <div className="secure"><ShieldCheck size={17}/><span>Protected workspace</span></div>
           <button className="nav-item logout" onClick={signOut}>
-            <LogOut size={18} />
-            Sign out
+            <LogOut size={18}/> Sign out
           </button>
         </div>
       </aside>
 
       <main className="main">
         <header className="topbar">
-          <button className="menu-button" onClick={() => setMobileOpen(true)}>
-            <Menu />
-          </button>
-
-          <div className="crumb">
-            DALXE CREATIVE <span>/</span> {page}
-          </div>
-
+          <button className="menu-button" onClick={() => setMobileOpen(true)}><Menu /></button>
+          <div className="crumb">DALXE CREATIVE <span>/</span> {page}</div>
           <div className="top-actions">
-            <button className="icon-btn" aria-label="Search">
-              <Search size={18} />
-            </button>
-            <button className="icon-btn" aria-label="Notifications">
-              <Bell size={18} />
-            </button>
+            <button className="icon-btn" aria-label="Search"><Search size={18}/></button>
+            <button className="icon-btn" aria-label="Notifications"><Bell size={18}/></button>
             <div className="avatar">
-              {(profile?.full_name || session.user.email || "D")
-                .charAt(0).toUpperCase()}
+              {(profile?.full_name || session.user.email || "D").charAt(0).toUpperCase()}
             </div>
           </div>
         </header>
@@ -1212,14 +1286,9 @@ export default function App() {
             <div>
               <p className="eyebrow">OVERVIEW</p>
               <h1>{page === "Dashboard" ? "Business dashboard" : page}</h1>
-              <p className="muted">
-                Manage your operations from one simple workspace.
-              </p>
+              <p className="muted">Manage your operations from one simple workspace.</p>
             </div>
-
-            <button className="outline" onClick={loadDashboard}>
-              <RefreshCw size={16} /> Refresh
-            </button>
+            <button className="outline" onClick={loadDashboard}><RefreshCw size={16}/> Refresh</button>
           </div>
 
           {page === "Dashboard" ? (
@@ -1228,49 +1297,31 @@ export default function App() {
                 <div>
                   <p>YOUR BUSINESS, ORGANIZED</p>
                   <h2>Everything in one place.</h2>
-                  <span>
-                    Track companies, customers, stock and sales with DALXE CREATIVE.
-                  </span>
+                  <span>Track companies, customers, stock and sales with DALXE CREATIVE.</span>
                 </div>
-                <div className="banner-icon">
-                  <CircleDollarSign size={48} />
-                </div>
+                <div className="banner-icon"><CircleDollarSign size={48}/></div>
               </div>
 
               <div className="stats-grid">
                 {statsCards.map(([name, value, Icon, desc]) => (
                   <article className="stat-card" key={name}>
-                    <div className="stat-top">
-                      <span>{name}</span>
-                      <div className="stat-icon"><Icon size={19} /></div>
-                    </div>
-                    <strong>{value}</strong>
-                    <small>{desc}</small>
+                    <div className="stat-top"><span>{name}</span><div className="stat-icon"><Icon size={19}/></div></div>
+                    <strong>{value}</strong><small>{desc}</small>
                   </article>
                 ))}
               </div>
 
               <section className="panel">
                 <div className="panel-head">
-                  <div>
-                    <h3>Welcome back</h3>
-                    <p className="muted">Your DALXE CREATIVE account is connected.</p>
-                  </div>
-                  <span className="status"><i /> Connected</span>
+                  <div><h3>Welcome back</h3><p className="muted">Your DALXE CREATIVE account is connected.</p></div>
+                  <span className="status"><i/> Connected</span>
                 </div>
-
-                {profileError && (
-                  <div className="error">Profile could not be loaded: {profileError}</div>
-                )}
-
+                {profileError && <div className="error">Profile could not be loaded: {profileError}</div>}
                 <div className="profile-line">
-                  <div className="profile-icon"><Wallet /></div>
+                  <div className="profile-icon"><Wallet/></div>
                   <div>
                     <b>{profile?.full_name || session.user.email || "DALXE"}</b>
-                    <small>
-                      {profile?.role || "Account"}
-                      {profile?.company_id ? " · Company workspace" : " · Platform workspace"}
-                    </small>
+                    <small>{profile?.role || "Account"}{profile?.company_id ? " · Company workspace" : " · Platform workspace"}</small>
                     <small>User ID: {session.user.id}</small>
                   </div>
                 </div>
@@ -1279,19 +1330,13 @@ export default function App() {
           ) : page === "Companies" ? (
             <section className="panel">
               <div className="panel-head">
-                <div>
-                  <h3>Company Management</h3>
-                  <p className="muted">Register and manage business workspaces.</p>
-                </div>
-
+                <div><h3>Company Management</h3><p className="muted">Register and manage business workspaces.</p></div>
                 {profile?.role === "super_admin" && (
                   <button className="primary" onClick={() => {
                     setShowCompanyForm(!showCompanyForm);
                     setCompanyError("");
                     setCompanyMessage("");
-                  }}>
-                    <Plus size={17} /> Add Company
-                  </button>
+                  }}><Plus size={17}/> Add Company</button>
                 )}
               </div>
 
@@ -1306,29 +1351,20 @@ export default function App() {
                     <form className="company-form" onSubmit={addCompany}>
                       <h3>Register New Company</h3>
                       <p className="muted">Create the company's login account and workspace.</p>
-
                       <label>Company Name *</label>
-                      <input value={companyForm.name} onChange={e => setCompanyForm({...companyForm, name:e.target.value})} required placeholder="Enter company name" />
-
+                      <input value={companyForm.name} onChange={e => setCompanyForm({...companyForm,name:e.target.value})} required placeholder="Enter company name"/>
                       <label>Company Gmail *</label>
-                      <input type="email" value={companyForm.email} onChange={e => setCompanyForm({...companyForm, email:e.target.value})} required placeholder="company@gmail.com" autoComplete="off" />
-
+                      <input type="email" value={companyForm.email} onChange={e => setCompanyForm({...companyForm,email:e.target.value})} required placeholder="company@gmail.com" autoComplete="off"/>
                       <label>Company Login Password *</label>
-                      <input type="password" value={companyForm.password} onChange={e => setCompanyForm({...companyForm, password:e.target.value})} required minLength={8} placeholder="Minimum 8 characters" autoComplete="new-password" />
-
+                      <input type="password" value={companyForm.password} onChange={e => setCompanyForm({...companyForm,password:e.target.value})} required minLength={8} placeholder="Minimum 8 characters" autoComplete="new-password"/>
                       <label>Phone Number</label>
-                      <input value={companyForm.phone} onChange={e => setCompanyForm({...companyForm, phone:e.target.value})} placeholder="Enter phone number" />
-
+                      <input value={companyForm.phone} onChange={e => setCompanyForm({...companyForm,phone:e.target.value})} placeholder="Enter phone number"/>
                       <label>Address</label>
-                      <input value={companyForm.address} onChange={e => setCompanyForm({...companyForm, address:e.target.value})} placeholder="Enter company address" />
-
+                      <input value={companyForm.address} onChange={e => setCompanyForm({...companyForm,address:e.target.value})} placeholder="Enter company address"/>
                       <label>Base Currency</label>
-                      <input value={companyForm.baseCurrent} onChange={e => setCompanyForm({...companyForm, baseCurrent:e.target.value})} placeholder="Example: USD" />
-
+                      <input value={companyForm.baseCurrent} onChange={e => setCompanyForm({...companyForm,baseCurrent:e.target.value})} placeholder="Example: USD"/>
                       <div className="form-actions">
-                        <button type="submit" className="primary" disabled={companySaving}>
-                          {companySaving ? "Creating account..." : "Register Company"}
-                        </button>
+                        <button type="submit" className="primary" disabled={companySaving}>{companySaving ? "Creating account..." : "Register Company"}</button>
                         <button type="button" className="outline" onClick={() => setShowCompanyForm(false)}>Cancel</button>
                       </div>
                     </form>
@@ -1337,16 +1373,13 @@ export default function App() {
                   <div className="companies-list">
                     <div className="panel-head">
                       <h3>Registered Companies</h3>
-                      <button className="outline" onClick={loadCompanies} disabled={companyLoading}>
-                        <RefreshCw size={15} /> Refresh
-                      </button>
+                      <button className="outline" onClick={loadCompanies} disabled={companyLoading}><RefreshCw size={15}/> Refresh</button>
                     </div>
-
                     {companyLoading ? <p className="muted">Loading companies...</p> :
                       companies.length === 0 ? <p className="muted">No companies registered yet.</p> :
                       companies.map(company => (
                         <article className="profile-line" key={company.id}>
-                          <div className="profile-icon"><Building /></div>
+                          <div className="profile-icon"><Building/></div>
                           <div>
                             <b>{company.name}</b>
                             <small>{company.email || "No email"} · {company.phone || "No phone"}</small>
@@ -1361,20 +1394,11 @@ export default function App() {
           ) : page === "Inventory" ? (
             <section className="panel">
               <div className="panel-head">
-                <div>
-                  <h3>Inventory Management</h3>
-                  <p className="muted">Add, update and manage your company's products and stock.</p>
-                </div>
-                {profile?.role === "company_admin" && (
-                  <button className="primary" onClick={openNewProductForm}>
-                    <Plus size={17} /> Add Product
-                  </button>
-                )}
+                <div><h3>Inventory Management</h3><p className="muted">Add, update and manage your company's products and stock.</p></div>
+                {profile?.role === "company_admin" && <button className="primary" onClick={openNewProductForm}><Plus size={17}/> Add Product</button>}
               </div>
 
-              {profile?.role !== "company_admin" ? (
-                <div className="error">Inventory is managed from a company administrator account.</div>
-              ) : (
+              {profile?.role !== "company_admin" ? <div className="error">Inventory is managed from a company administrator account.</div> : (
                 <>
                   {productMessage && <div className="status">{productMessage}</div>}
                   {productError && <div className="error">{productError}</div>}
@@ -1382,37 +1406,23 @@ export default function App() {
                   {showProductForm && (
                     <form className="company-form" onSubmit={saveProduct}>
                       <h3>{editingProduct ? "Edit Product" : "Add New Product"}</h3>
-
                       <label>Product Name *</label>
-                      <input value={productForm.name} onChange={e => setProductForm({...productForm, name:e.target.value})} required placeholder="Example: Shirt" />
-
+                      <input value={productForm.name} onChange={e => setProductForm({...productForm,name:e.target.value})} required placeholder="Example: Shirt"/>
                       <label>Product Number / SKU</label>
-                      <input value={productForm.sku} onChange={e => setProductForm({...productForm, sku:e.target.value})} placeholder="Optional product code" />
-
+                      <input value={productForm.sku} onChange={e => setProductForm({...productForm,sku:e.target.value})} placeholder="Optional product code"/>
                       <label>Description</label>
-                      <input value={productForm.description} onChange={e => setProductForm({...productForm, description:e.target.value})} placeholder="Product details" />
-
+                      <input value={productForm.description} onChange={e => setProductForm({...productForm,description:e.target.value})} placeholder="Product details"/>
                       <label>Purchase Price *</label>
-                      <input type="number" min="0" step="0.01" value={productForm.cost_price} onChange={e => setProductForm({...productForm, cost_price:e.target.value})} required />
-
+                      <input type="number" min="0" step="0.01" value={productForm.cost_price} onChange={e => setProductForm({...productForm,cost_price:e.target.value})} required/>
                       <label>Selling Price *</label>
-                      <input type="number" min="0" step="0.01" value={productForm.selling_price} onChange={e => setProductForm({...productForm, selling_price:e.target.value})} required />
-
+                      <input type="number" min="0" step="0.01" value={productForm.selling_price} onChange={e => setProductForm({...productForm,selling_price:e.target.value})} required/>
                       <label>Quantity in Stock *</label>
-                      <input type="number" min="0" step="1" value={productForm.stock_quantity} onChange={e => setProductForm({...productForm, stock_quantity:e.target.value})} required />
-
+                      <input type="number" min="0" step="1" value={productForm.stock_quantity} onChange={e => setProductForm({...productForm,stock_quantity:e.target.value})} required/>
                       <label>Low Stock Alert</label>
-                      <input type="number" min="0" step="1" value={productForm.low_stock_alert} onChange={e => setProductForm({...productForm, low_stock_alert:e.target.value})} />
-
+                      <input type="number" min="0" step="1" value={productForm.low_stock_alert} onChange={e => setProductForm({...productForm,low_stock_alert:e.target.value})}/>
                       <div className="form-actions">
-                        <button className="primary" type="submit" disabled={productSaving}>
-                          <Save size={16} /> {productSaving ? "Saving..." : editingProduct ? "Update Product" : "Save Product"}
-                        </button>
-                        <button className="outline" type="button" onClick={() => {
-                          setShowProductForm(false);
-                          setEditingProduct(null);
-                          setProductForm(emptyProduct);
-                        }}>Cancel</button>
+                        <button className="primary" type="submit" disabled={productSaving}><Save size={16}/>{productSaving ? "Saving..." : editingProduct ? "Update Product" : "Save Product"}</button>
+                        <button className="outline" type="button" onClick={() => {setShowProductForm(false);setEditingProduct(null);setProductForm(emptyProduct);}}>Cancel</button>
                       </div>
                     </form>
                   )}
@@ -1420,18 +1430,14 @@ export default function App() {
                   <div className="companies-list">
                     <div className="panel-head">
                       <h3>Products ({products.length})</h3>
-                      <button className="outline" onClick={loadProducts} disabled={productLoading}>
-                        <RefreshCw size={15} /> Refresh
-                      </button>
+                      <button className="outline" onClick={loadProducts} disabled={productLoading}><RefreshCw size={15}/> Refresh</button>
                     </div>
-
-                    <input value={productSearch} onChange={e => setProductSearch(e.target.value)} placeholder="Search product name or code..." />
-
+                    <input value={productSearch} onChange={e => setProductSearch(e.target.value)} placeholder="Search product name or code..."/>
                     {productLoading ? <p className="muted">Loading products...</p> :
                       filteredProducts.length === 0 ? <p className="muted">No products found. Add your first product.</p> :
                       filteredProducts.map(product => (
                         <article className="profile-line" key={product.id}>
-                          <div className="profile-icon"><Package /></div>
+                          <div className="profile-icon"><Package/></div>
                           <div style={{flex:1,minWidth:0}}>
                             <b>{product.name}</b>
                             <small>Code: {product.sku || "—"} · Stock: {product.stock_quantity}</small>
@@ -1451,13 +1457,8 @@ export default function App() {
           ) : page === "Customers" ? (
             <section className="panel">
               <div className="panel-head">
-                <div>
-                  <h3>Customer Management</h3>
-                  <p className="muted">Manage your business customers and their contact details.</p>
-                </div>
-                {profile?.role === "company_admin" && (
-                  <button className="primary" onClick={openNewCustomerForm}><Plus size={17}/> Add Customer</button>
-                )}
+                <div><h3>Customer Management</h3><p className="muted">Manage your business customers and their contact details.</p></div>
+                {profile?.role === "company_admin" && <button className="primary" onClick={openNewCustomerForm}><Plus size={17}/> Add Customer</button>}
               </div>
 
               {profile?.role !== "company_admin" ? <div className="error">Customers are managed from a company administrator account.</div> : (
@@ -1510,13 +1511,8 @@ export default function App() {
           ) : page === "Suppliers" ? (
             <section className="panel">
               <div className="panel-head">
-                <div>
-                  <h3>Supplier Management</h3>
-                  <p className="muted">Manage the people and businesses that supply your products.</p>
-                </div>
-                {profile?.role === "company_admin" && (
-                  <button className="primary" onClick={openNewSupplierForm}><Plus size={17}/> Add Supplier</button>
-                )}
+                <div><h3>Supplier Management</h3><p className="muted">Manage the people and businesses that supply your products.</p></div>
+                {profile?.role === "company_admin" && <button className="primary" onClick={openNewSupplierForm}><Plus size={17}/> Add Supplier</button>}
               </div>
 
               {profile?.role !== "company_admin" ? <div className="error">Suppliers are managed from a company administrator account.</div> : (
@@ -1569,10 +1565,7 @@ export default function App() {
           ) : page === "Sales" ? (
             <section className="panel">
               <div className="panel-head">
-                <div>
-                  <h3>Sales & Checkout</h3>
-                  <p className="muted">Choose products, edit the selling price, apply discounts and complete a sale.</p>
-                </div>
+                <div><h3>Sales & Checkout</h3><p className="muted">Choose products, set prices and record payments or customer debt.</p></div>
                 <button className="outline" onClick={loadSalesPage} disabled={salesLoading}><RefreshCw size={15}/> Refresh</button>
               </div>
 
@@ -1585,19 +1578,14 @@ export default function App() {
                     <div className="panel" style={{border:"1px solid #16a34a",marginBottom:20}}>
                       <div style={{display:"flex",alignItems:"center",gap:10}}>
                         <ShieldCheck color="green" size={24}/>
-                        <div>
-                          <h3>Sale completed!</h3>
-                          <p className="muted">Invoice / Receipt: {lastReceipt.receipt_number}</p>
-                        </div>
+                        <div><h3>Sale completed!</h3><p className="muted">Invoice / Receipt: {lastReceipt.receipt_number}</p></div>
                       </div>
                       <div className="profile-line" style={{display:"flex",flexWrap:"wrap",gap:15}}>
-                        <div style={{flex:"1 1 120px"}}><small>Original Total</small><h3>{money(lastReceipt.gross_total)}</h3></div>
-                        <div style={{flex:"1 1 120px"}}><small>Discount</small><h3>{money(lastReceipt.discount)}</h3></div>
-                        <div style={{flex:"1 1 120px"}}><small>Final Total</small><h3>{money(lastReceipt.total)}</h3></div>
+                        <div style={{flex:"1 1 120px"}}><small>Total</small><h3>{money(lastReceipt.total)}</h3></div>
                         <div style={{flex:"1 1 120px"}}><small>Paid</small><h3>{money(lastReceipt.paid)}</h3></div>
-                        <div style={{flex:"1 1 120px"}}><small>Remaining</small><h3>{money(lastReceipt.balance)}</h3></div>
+                        <div style={{flex:"1 1 120px"}}><small>Remaining Debt</small><h3>{money(lastReceipt.balance)}</h3></div>
                       </div>
-                      <p className="muted">Your invoice is now available in the Invoices section.</p>
+                      <p className="muted">Your invoice is available in Invoices. Any remaining amount is recorded in Debts.</p>
                       <button className="outline" onClick={() => setPage("Invoices")}><FileText size={16}/> Open Invoice History</button>
                     </div>
                   )}
@@ -1618,7 +1606,7 @@ export default function App() {
                               <div style={{flex:1,minWidth:0}}>
                                 <b>{product.name}</b>
                                 <small>Code: {product.sku || "—"}</small>
-                                <small>Inventory price: {money(product.selling_price)} · Available Quantity: {product.stock_quantity}</small>
+                                <small>Price: {money(product.selling_price)} · Stock: {product.stock_quantity}</small>
                               </div>
                               <button className="primary" type="button" onClick={() => addSaleProduct(product)} disabled={!!selected && selected.quantity >= Number(product.stock_quantity)}>
                                 <Plus size={16}/>{selected ? "Add more" : "Add"}
@@ -1658,13 +1646,13 @@ export default function App() {
                       })}
 
                     <div className="profile-line" style={{flexWrap:"wrap",gap:15}}>
-                      <div style={{flex:"1 1 120px"}}><small>Original Total</small><h3>{money(saleGrossTotal)}</h3></div>
-                      <div style={{flex:"1 1 120px"}}><small>Discount</small><h3>{money(saleDiscount)}</h3></div>
-                      <div style={{flex:"1 1 120px"}}><small>Final Total</small><h2>{money(saleFinalTotal)}</h2></div>
+                      <div style={{flex:"1 1 120px"}}><small>Total</small><h3>{money(saleGrossTotal)}</h3></div>
+                      <div style={{flex:"1 1 120px"}}><small>Paid</small><h3>{money(salePaidAmount)}</h3></div>
+                      <div style={{flex:"1 1 120px"}}><small>Remaining Debt</small><h3>{money(saleRemaining)}</h3></div>
                     </div>
 
                     <h3>3. Customer & Payment</h3>
-                    <label>Customer (Optional)</label>
+                    <label>Customer {saleRemaining > 0 ? "*" : "(Optional)"}</label>
                     <select value={saleCustomer} onChange={e => setSaleCustomer(e.target.value)}>
                       <option value="">Walk-in / No Customer</option>
                       {customers.map(customer => <option key={customer.id} value={customer.id}>{customer.name}{customer.phone ? ` — ${customer.phone}` : ""}</option>)}
@@ -1679,14 +1667,12 @@ export default function App() {
                     </select>
 
                     <label>Amount Paid</label>
-                    <input type="number" min="0" max={saleGrossTotal} step="0.01" value={salePaid} onChange={e => setSalePaid(e.target.value)} placeholder={`Enter amount received. Original: ${saleGrossTotal.toFixed(2)}`}/>
+                    <input type="number" min="0" max={saleGrossTotal} step="0.01" value={salePaid} onChange={e => setSalePaid(e.target.value)} placeholder={`Amount received. Total: ${saleGrossTotal.toFixed(2)}`}/>
 
                     <div className="profile-line" style={{flexWrap:"wrap",gap:15}}>
-                      <div style={{flex:"1 1 120px"}}><small>Original Total</small><h3>{money(saleGrossTotal)}</h3></div>
-                      <div style={{flex:"1 1 120px"}}><small>Discount</small><h3>{money(saleDiscount)}</h3></div>
-                      <div style={{flex:"1 1 120px"}}><small>Final Total</small><h3>{money(saleFinalTotal)}</h3></div>
+                      <div style={{flex:"1 1 120px"}}><small>Total</small><h3>{money(saleGrossTotal)}</h3></div>
                       <div style={{flex:"1 1 120px"}}><small>Paid</small><h3>{money(salePaidAmount)}</h3></div>
-                      <div style={{flex:"1 1 120px"}}><small>Remaining</small><h3>{money(0)}</h3></div>
+                      <div style={{flex:"1 1 120px"}}><small>Remaining</small><h3>{money(saleRemaining)}</h3></div>
                     </div>
 
                     <div className="form-actions">
@@ -1704,9 +1690,7 @@ export default function App() {
                   </form>
 
                   <div className="companies-list">
-                    <div className="panel-head">
-                      <div><h3>Recent Sales</h3><p className="muted">Your latest sales.</p></div>
-                    </div>
+                    <div className="panel-head"><div><h3>Recent Sales</h3><p className="muted">Your latest sales.</p></div></div>
                     {salesLoading ? <p className="muted">Loading sales...</p> :
                       sales.length === 0 ? <p className="muted">No sales recorded yet.</p> :
                       sales.slice(0,30).map(sale => (
@@ -1716,14 +1700,146 @@ export default function App() {
                             <b>{sale.receipt_number || "Sale"}</b>
                             <small>{customerName(sale)}</small>
                             <small>{new Date(sale.created_at).toLocaleString()}</small>
-                            <small>Discount: {money(sale.discount_amount)} · Paid: {money(sale.paid_amount)} · Balance: {money(sale.balance)}</small>
+                            <small>Paid: {money(sale.paid_amount)} · Balance: {money(sale.balance)}</small>
                           </div>
-                          <div style={{textAlign:"right"}}>
-                            <b>{money(sale.total_amount)}</b>
-                            <small>{invoiceStatus(sale)}</small>
-                          </div>
+                          <div style={{textAlign:"right"}}><b>{money(sale.total_amount)}</b><small>{invoiceStatus(sale)}</small></div>
                         </article>
                       ))}
+                  </div>
+                </>
+              )}
+            </section>
+          ) : page === "Debts" ? (
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h3>Debt Management</h3>
+                  <p className="muted">Track customer debts and record payments.</p>
+                </div>
+                <button className="outline" onClick={async () => {await loadDebts();await loadSalesPage();}} disabled={debtsLoading}>
+                  <RefreshCw size={15}/> Refresh
+                </button>
+              </div>
+
+              {profile?.role !== "company_admin" ? (
+                <div className="error">Debts are available from a company administrator account.</div>
+              ) : (
+                <>
+                  {debtsMessage && <div className="status">{debtsMessage}</div>}
+                  {debtsError && <div className="error">{debtsError}</div>}
+
+                  <div className="stats-grid">
+                    <article className="stat-card">
+                      <div className="stat-top"><span>Total Debt</span><Wallet size={19}/></div>
+                      <strong>{money(totalDebtBalance)}</strong>
+                      <small>Remaining customer balances</small>
+                    </article>
+                    <article className="stat-card">
+                      <div className="stat-top"><span>Collected</span><ShieldCheck size={19}/></div>
+                      <strong>{money(totalDebtPaid)}</strong>
+                      <small>Payments against debts</small>
+                    </article>
+                    <article className="stat-card">
+                      <div className="stat-top"><span>Open Debts</span><HandCoins size={19}/></div>
+                      <strong>{unpaidDebts.length}</strong>
+                      <small>Customers with balances</small>
+                    </article>
+                  </div>
+
+                  <input value={debtSearch} onChange={e => setDebtSearch(e.target.value)} placeholder="Search customer, receipt or debt..."/>
+
+                  {selectedDebt && (
+                    <div className="company-form">
+                      <div className="panel-head">
+                        <div>
+                          <h3>Debt Details</h3>
+                          <p className="muted">{debtCustomerName(selectedDebt)}</p>
+                        </div>
+                        <button className="outline" onClick={() => {setSelectedDebt(null);setDebtPayments([]);}}>
+                          <X size={16}/> Close
+                        </button>
+                      </div>
+
+                      <div className="profile-line" style={{flexWrap:"wrap",gap:15}}>
+                        <div style={{flex:"1 1 130px"}}><small>Original Debt</small><h3>{money(selectedDebt.original_amount)}</h3></div>
+                        <div style={{flex:"1 1 130px"}}><small>Paid</small><h3>{money(selectedDebt.paid_amount)}</h3></div>
+                        <div style={{flex:"1 1 130px"}}><small>Remaining</small><h3>{money(selectedDebt.balance)}</h3></div>
+                      </div>
+
+                      <p><b>Debt:</b> {selectedDebt.description || "Sale debt"}</p>
+                      <p><b>Date:</b> {new Date(selectedDebt.created_at).toLocaleString()}</p>
+                      <p><b>Status:</b> {Number(selectedDebt.balance) <= 0 ? "Paid" : Number(selectedDebt.paid_amount) > 0 ? "Partially Paid" : "Unpaid"}</p>
+
+                      {Number(selectedDebt.balance) > 0 && (
+                        <form onSubmit={saveDebtPayment}>
+                          <h3>Record Debt Payment</h3>
+                          <label>Payment Amount *</label>
+                          <input type="number" min="0.01" max={selectedDebt.balance} step="0.01" value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)} required placeholder={`Remaining: ${money(selectedDebt.balance)}`}/>
+
+                          <label>Payment Method</label>
+                          <select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}>
+                            <option value="Cash">Cash</option>
+                            <option value="Mobile Money">Mobile Money</option>
+                            <option value="Bank">Bank</option>
+                            <option value="Other">Other</option>
+                          </select>
+
+                          <label>Note (Optional)</label>
+                          <input value={paymentNote} onChange={e => setPaymentNote(e.target.value)} placeholder="Payment note"/>
+
+                          <button className="primary" type="submit" disabled={paymentSaving}>
+                            <Save size={16}/>{paymentSaving ? "Saving payment..." : "Save Payment"}
+                          </button>
+                        </form>
+                      )}
+
+                      <div className="companies-list">
+                        <h3><History size={17}/> Payment History</h3>
+                        {paymentsLoading ? <p className="muted">Loading payment history...</p> :
+                          debtPayments.length === 0 ? <p className="muted">No payments recorded yet.</p> :
+                          debtPayments.map(payment => (
+                            <article className="profile-line" key={payment.id}>
+                              <div className="profile-icon"><Wallet/></div>
+                              <div style={{flex:1}}>
+                                <b>{money(payment.amount)}</b>
+                                <small>{payment.payment_method || "Cash"} · {new Date(payment.created_at).toLocaleString()}</small>
+                                <small>{payment.note || "No note"}</small>
+                              </div>
+                            </article>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="companies-list">
+                    <div className="panel-head">
+                      <h3>Customer Debts ({filteredDebts.length})</h3>
+                    </div>
+
+                    {debtsLoading ? <p className="muted">Loading debts...</p> :
+                      filteredDebts.length === 0 ? <p className="muted">No debt records found. New credit sales will appear here.</p> :
+                      filteredDebts.map(debt => {
+                        const sale = sales.find(s => s.id === debt.sale_id);
+                        return (
+                          <article className="profile-line" key={debt.id}>
+                            <div className="profile-icon"><HandCoins/></div>
+                            <div style={{flex:1,minWidth:0}}>
+                              <b>{debtCustomerName(debt)}</b>
+                              <small>{sale?.receipt_number || debt.description || "Debt record"}</small>
+                              <small>{new Date(debt.created_at).toLocaleDateString()}</small>
+                              <small>Original: {money(debt.original_amount)} · Paid: {money(debt.paid_amount)}</small>
+                              <small>Remaining: {money(debt.balance)}</small>
+                            </div>
+                            <div style={{textAlign:"right"}}>
+                              <b>{money(debt.balance)}</b>
+                              <small>{Number(debt.balance) <= 0 ? "Paid" : Number(debt.paid_amount) > 0 ? "Partial" : "Unpaid"}</small>
+                              <button className="outline" style={{marginTop:8}} onClick={() => openDebt(debt)}>
+                                <Eye size={15}/> View / Pay
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
                   </div>
                 </>
               )}
@@ -1731,15 +1847,8 @@ export default function App() {
           ) : page === "Invoices" ? (
             <section className="panel">
               <div className="panel-head">
-                <div>
-                  <h3>Invoice History</h3>
-                  <p className="muted">
-                    Every completed sale automatically appears here as an invoice.
-                  </p>
-                </div>
-                <button className="outline" onClick={loadSalesPage} disabled={salesLoading}>
-                  <RefreshCw size={15}/> Refresh
-                </button>
+                <div><h3>Invoice History</h3><p className="muted">Every completed sale automatically appears here as an invoice.</p></div>
+                <button className="outline" onClick={loadSalesPage} disabled={salesLoading}><RefreshCw size={15}/> Refresh</button>
               </div>
 
               {profile?.role !== "company_admin" ? (
@@ -1751,100 +1860,48 @@ export default function App() {
                   <div className="stats-grid">
                     <article className="stat-card">
                       <div className="stat-top"><span>Total Invoices</span><FileText size={19}/></div>
-                      <strong>{sales.length}</strong>
-                      <small>All recorded sales</small>
+                      <strong>{sales.length}</strong><small>All recorded sales</small>
                     </article>
                     <article className="stat-card">
                       <div className="stat-top"><span>Paid</span><ShieldCheck size={19}/></div>
-                      <strong>{sales.filter(s => invoiceStatus(s) === "Paid").length}</strong>
-                      <small>Fully paid invoices</small>
+                      <strong>{sales.filter(s => invoiceStatus(s) === "Paid").length}</strong><small>Fully paid invoices</small>
                     </article>
                     <article className="stat-card">
                       <div className="stat-top"><span>Unpaid / Partial</span><Wallet size={19}/></div>
-                      <strong>{sales.filter(s => invoiceStatus(s) !== "Paid").length}</strong>
-                      <small>Invoices with balances</small>
+                      <strong>{sales.filter(s => invoiceStatus(s) !== "Paid").length}</strong><small>Invoices with balances</small>
                     </article>
                   </div>
 
-                  <input
-                    value={invoiceSearch}
-                    onChange={e => setInvoiceSearch(e.target.value)}
-                    placeholder="Search invoice number, customer or payment status..."
-                  />
+                  <input value={invoiceSearch} onChange={e => setInvoiceSearch(e.target.value)} placeholder="Search invoice number, customer or payment status..."/>
 
                   {selectedInvoice && (
                     <div className="company-form">
                       <div className="panel-head">
-                        <div>
-                          <h3>Invoice Details</h3>
-                          <p className="muted">{selectedInvoice.receipt_number || "Invoice"}</p>
-                        </div>
-                        <button className="outline" onClick={() => setSelectedInvoice(null)}>
-                          <X size={16}/> Close
-                        </button>
+                        <div><h3>Invoice Details</h3><p className="muted">{selectedInvoice.receipt_number || "Invoice"}</p></div>
+                        <button className="outline" onClick={() => setSelectedInvoice(null)}><X size={16}/> Close</button>
                       </div>
 
                       <div className="profile-line">
-                        <div>
-                          <small>Invoice Number</small>
-                          <h3>{selectedInvoice.receipt_number || "—"}</h3>
-                        </div>
-                        <div>
-                          <small>Payment Status</small>
-                          <h3>{invoiceStatus(selectedInvoice)}</h3>
-                        </div>
+                        <div><small>Invoice Number</small><h3>{selectedInvoice.receipt_number || "—"}</h3></div>
+                        <div><small>Payment Status</small><h3>{invoiceStatus(selectedInvoice)}</h3></div>
                       </div>
-
                       <div className="profile-line">
-                        <div>
-                          <small>Customer</small>
-                          <h3>{customerName(selectedInvoice)}</h3>
-                        </div>
-                        <div>
-                          <small>Date</small>
-                          <h3>{new Date(selectedInvoice.created_at).toLocaleDateString()}</h3>
-                        </div>
+                        <div><small>Customer</small><h3>{customerName(selectedInvoice)}</h3></div>
+                        <div><small>Date</small><h3>{new Date(selectedInvoice.created_at).toLocaleDateString()}</h3></div>
                       </div>
-
                       <div className="profile-line" style={{flexWrap:"wrap",gap:15}}>
-                        <div style={{flex:"1 1 120px"}}>
-                          <small>Original Total</small>
-                          <h3>{money(Number(selectedInvoice.total_amount || 0)+Number(selectedInvoice.discount_amount || 0))}</h3>
-                        </div>
-                        <div style={{flex:"1 1 120px"}}>
-                          <small>Discount</small>
-                          <h3>{money(selectedInvoice.discount_amount)}</h3>
-                        </div>
-                        <div style={{flex:"1 1 120px"}}>
-                          <small>Final Total</small>
-                          <h3>{money(selectedInvoice.total_amount)}</h3>
-                        </div>
-                        <div style={{flex:"1 1 120px"}}>
-                          <small>Paid</small>
-                          <h3>{money(selectedInvoice.paid_amount)}</h3>
-                        </div>
-                        <div style={{flex:"1 1 120px"}}>
-                          <small>Remaining</small>
-                          <h3>{money(selectedInvoice.balance)}</h3>
-                        </div>
+                        <div style={{flex:"1 1 120px"}}><small>Total</small><h3>{money(selectedInvoice.total_amount)}</h3></div>
+                        <div style={{flex:"1 1 120px"}}><small>Paid</small><h3>{money(selectedInvoice.paid_amount)}</h3></div>
+                        <div style={{flex:"1 1 120px"}}><small>Remaining</small><h3>{money(selectedInvoice.balance)}</h3></div>
                       </div>
-
-                      <button className="primary" onClick={() => printInvoice(selectedInvoice)}>
-                        <Printer size={17}/> Print / Save PDF
-                      </button>
+                      <button className="primary" onClick={() => printInvoice(selectedInvoice)}><Printer size={17}/> Print / Save PDF</button>
                     </div>
                   )}
 
                   <div className="companies-list">
-                    <div className="panel-head">
-                      <h3>All Invoices ({filteredInvoices.length})</h3>
-                    </div>
-
-                    {salesLoading ? (
-                      <p className="muted">Loading invoices...</p>
-                    ) : filteredInvoices.length === 0 ? (
-                      <p className="muted">No invoices found. Completed sales will appear here automatically.</p>
-                    ) : (
+                    <div className="panel-head"><h3>All Invoices ({filteredInvoices.length})</h3></div>
+                    {salesLoading ? <p className="muted">Loading invoices...</p> :
+                      filteredInvoices.length === 0 ? <p className="muted">No invoices found. Completed sales will appear here automatically.</p> :
                       filteredInvoices.map(sale => (
                         <article className="profile-line" key={sale.id}>
                           <div className="profile-icon"><FileText/></div>
@@ -1852,22 +1909,15 @@ export default function App() {
                             <b>{sale.receipt_number || "Invoice"}</b>
                             <small>{customerName(sale)}</small>
                             <small>{new Date(sale.created_at).toLocaleString()}</small>
-                            <small>
-                              Discount: {money(sale.discount_amount)} ·
-                              Paid: {money(sale.paid_amount)} ·
-                              Remaining: {money(sale.balance)}
-                            </small>
+                            <small>Paid: {money(sale.paid_amount)} · Remaining: {money(sale.balance)}</small>
                           </div>
                           <div style={{textAlign:"right"}}>
                             <b>{money(sale.total_amount)}</b>
                             <small>{invoiceStatus(sale)}</small>
-                            <button className="outline" style={{marginTop:8}} onClick={() => setSelectedInvoice(sale)}>
-                              <Eye size={15}/> View
-                            </button>
+                            <button className="outline" style={{marginTop:8}} onClick={() => setSelectedInvoice(sale)}><Eye size={15}/> View</button>
                           </div>
                         </article>
-                      ))
-                    )}
+                      ))}
                   </div>
                 </>
               )}
