@@ -44,6 +44,7 @@ export default function App() {
     name: "",
     email: "",
     phone: "",
+    password: "",
     address: "",
     baseCurrent: ""
   });
@@ -151,7 +152,7 @@ export default function App() {
 
     const { data, error: e } = await supabase
       .from("companies")
-      .select('id, name, "Email", "Phone", "Adress", "Base current"')
+      .select("id, name, email, phone, adress, base_currency")
       .order("name", { ascending: true });
 
     if (e) {
@@ -172,8 +173,17 @@ export default function App() {
       return;
     }
 
-    if (!companyForm.name.trim()) {
-      setCompanyError("Company name is required.");
+    if (
+      !companyForm.name.trim() ||
+      !companyForm.email.trim() ||
+      !companyForm.password
+    ) {
+      setCompanyError("Company name, Gmail and password are required.");
+      return;
+    }
+
+    if (companyForm.password.length < 8) {
+      setCompanyError("Password must be at least 8 characters.");
       return;
     }
 
@@ -181,35 +191,46 @@ export default function App() {
     setCompanyError("");
     setCompanyMessage("");
 
-    const { error: insertError } = await supabase
-      .from("companies")
-      .insert({
-        name: companyForm.name.trim(),
-        Email: companyForm.email.trim() || null,
-        Phone: companyForm.phone.trim() || null,
-        Adress: companyForm.address.trim() || null,
-        "Base current": companyForm.baseCurrent.trim() || null
-      });
+    try {
+      const { data: result, error: registerError } =
+        await supabase.functions.invoke("register-company", {
+          body: {
+            name: companyForm.name.trim(),
+            email: companyForm.email.trim().toLowerCase(),
+            password: companyForm.password,
+            phone: companyForm.phone.trim(),
+            address: companyForm.address.trim(),
+            base_currency: companyForm.baseCurrent.trim()
+          }
+        });
 
-    if (insertError) {
-      setCompanyError(insertError.message);
-    } else {
-      setCompanyMessage("Company registered successfully.");
+      if (registerError || result?.error || !result?.success) {
+        setCompanyError(
+          result?.error ||
+          registerError?.message ||
+          "Company registration failed."
+        );
+      } else {
+        setCompanyMessage("Company registered successfully.");
 
-      setCompanyForm({
-        name: "",
-        email: "",
-        phone: "",
-        address: "",
-        baseCurrent: ""
-      });
+        setCompanyForm({
+          name: "",
+          email: "",
+          phone: "",
+          password: "",
+          address: "",
+          baseCurrent: ""
+        });
 
-      setShowCompanyForm(false);
-      await loadCompanies();
-      await loadDashboard();
+        setShowCompanyForm(false);
+        await loadCompanies();
+        await loadDashboard();
+      }
+    } catch (err) {
+      setCompanyError(err.message || "Company registration failed.");
+    } finally {
+      setCompanySaving(false);
     }
-
-    setCompanySaving(false);
   }
 
   async function signIn(e) {
@@ -536,6 +557,9 @@ export default function App() {
                   {showCompanyForm && (
                     <form className="company-form" onSubmit={addCompany}>
                       <h3>Register New Company</h3>
+                      <p className="muted">
+                        Create the company's login account and workspace.
+                      </p>
 
                       <label>Company Name *</label>
                       <input
@@ -548,7 +572,7 @@ export default function App() {
                         required
                       />
 
-                      <label>Company Email</label>
+                      <label>Company Gmail *</label>
                       <input
                         type="email"
                         value={companyForm.email}
@@ -556,7 +580,23 @@ export default function App() {
                           ...companyForm,
                           email: e.target.value
                         })}
-                        placeholder="company@example.com"
+                        placeholder="company@gmail.com"
+                        autoComplete="off"
+                        required
+                      />
+
+                      <label>Company Login Password *</label>
+                      <input
+                        type="password"
+                        value={companyForm.password}
+                        onChange={e => setCompanyForm({
+                          ...companyForm,
+                          password: e.target.value
+                        })}
+                        placeholder="Minimum 8 characters"
+                        autoComplete="new-password"
+                        minLength={8}
+                        required
                       />
 
                       <label>Phone Number</label>
@@ -595,7 +635,7 @@ export default function App() {
                           className="primary"
                           disabled={companySaving}
                         >
-                          {companySaving ? "Saving..." : "Save Company"}
+                          {companySaving ? "Creating account..." : "Register Company"}
                         </button>
 
                         <button
@@ -637,14 +677,14 @@ export default function App() {
                           <div>
                             <b>{company.name}</b>
                             <small>
-                              {company.Email || "No email"}
+                              {company.email || "No email"}
                               {" · "}
-                              {company.Phone || "No phone"}
+                              {company.phone || "No phone"}
                             </small>
                             <small>
-                              {company.Adress || "No address"}
+                              {company.adress || "No address"}
                               {" · "}
-                              {company["Base current"] || "No currency"}
+                              {company.base_currency || "No currency"}
                             </small>
                           </div>
                         </article>
