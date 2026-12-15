@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Building2, Users, Package, ShoppingCart, HandCoins,
   Truck, FileText, BarChart3, Settings, LogOut, Menu, X, Search,
   Bell, RefreshCw, ShieldCheck, Wallet, CircleDollarSign, Plus,
-  Building, Pencil, Trash2, Save
+  Building, Pencil, Trash2, Save, Minus
 } from "lucide-react";
 import { supabase } from "./lib/Supabase.js";
 
@@ -73,7 +73,6 @@ export default function App() {
   const [customerForm, setCustomerForm] = useState(emptyCustomer);
   const [customerSearch, setCustomerSearch] = useState("");
 
-  // SUPPLIERS
   const [suppliers, setSuppliers] = useState([]);
   const [supplierLoading, setSupplierLoading] = useState(false);
   const [supplierSaving, setSupplierSaving] = useState(false);
@@ -83,6 +82,19 @@ export default function App() {
   const [editingSupplier, setEditingSupplier] = useState(null);
   const [supplierForm, setSupplierForm] = useState(emptySupplier);
   const [supplierSearch, setSupplierSearch] = useState("");
+
+  // SALES
+  const [sales, setSales] = useState([]);
+  const [salesLoading, setSalesLoading] = useState(false);
+  const [salesSaving, setSalesSaving] = useState(false);
+  const [salesError, setSalesError] = useState("");
+  const [salesMessage, setSalesMessage] = useState("");
+  const [saleCustomer, setSaleCustomer] = useState("");
+  const [salePayment, setSalePayment] = useState("Cash");
+  const [salePaid, setSalePaid] = useState("");
+  const [saleItems, setSaleItems] = useState([]);
+  const [saleSearch, setSaleSearch] = useState("");
+  const [lastReceipt, setLastReceipt] = useState(null);
 
   const [stats, setStats] = useState({
     companies: "—", customers: "—", products: "—", sales: "—"
@@ -112,6 +124,7 @@ export default function App() {
           setProducts([]);
           setCustomers([]);
           setSuppliers([]);
+          setSales([]);
         }
       }
     );
@@ -131,6 +144,7 @@ export default function App() {
     if (page === "Inventory" && profile?.role === "company_admin") loadProducts();
     if (page === "Customers" && profile?.role === "company_admin") loadCustomers();
     if (page === "Suppliers" && profile?.role === "company_admin") loadSuppliers();
+    if (page === "Sales" && profile?.role === "company_admin") loadSalesPage();
   }, [page, profile]);
 
   async function loadDashboard() {
@@ -152,12 +166,19 @@ export default function App() {
 
     setProfile(p || null);
 
-    const tables = ["companies", "customers", "products", "sales"];
+    const tables = ["companies", "biz_customers", "biz_products", "biz_sales"];
     const values = await Promise.all(
       tables.map(async table => {
-        const { count, error: e } = await supabase
-          .from(table)
-          .select("*", { count: "exact", head: true });
+        let query = supabase.from(table).select("*", {
+          count: "exact", head: true
+        });
+
+        if (p?.role === "company_admin" && p.company_id &&
+            table.startsWith("biz_")) {
+          query = query.eq("company_id", p.company_id);
+        }
+
+        const { count, error: e } = await query;
         return e ? "—" : (count ?? 0).toLocaleString();
       })
     );
@@ -609,6 +630,191 @@ export default function App() {
     }
   }
 
+  // SALES
+  async function loadSalesPage() {
+    if (!profile?.company_id) {
+      setSalesError("Company workspace was not found.");
+      return;
+    }
+
+    setSalesLoading(true);
+    setSalesError("");
+
+    const [productResult, customerResult, salesResult] = await Promise.all([
+      supabase.from("biz_products")
+        .select("*")
+        .eq("company_id", profile.company_id)
+        .order("name", { ascending: true }),
+
+      supabase.from("biz_customers")
+        .select("*")
+        .eq("company_id", profile.company_id)
+        .order("name", { ascending: true }),
+
+      supabase.from("biz_sales")
+        .select("*")
+        .eq("company_id", profile.company_id)
+        .order("created_at", { ascending: false })
+        .limit(30)
+    ]);
+
+    if (productResult.error) {
+      setSalesError(productResult.error.message);
+    } else {
+      setProducts(productResult.data || []);
+    }
+
+    if (customerResult.error) {
+      setSalesError(customerResult.error.message);
+    } else {
+      setCustomers(customerResult.data || []);
+    }
+
+    if (salesResult.error) {
+      setSalesError(salesResult.error.message);
+      setSales([]);
+    } else {
+      setSales(salesResult.data || []);
+    }
+
+    setSalesLoading(false);
+  }
+
+  const saleTotal = saleItems.reduce((sum, item) => {
+    const product = products.find(p => p.id === item.product_id);
+    return sum + (Number(product?.selling_price || 0) * Number(item.quantity || 0));
+  }, 0);
+
+  const saleBalance = Math.max(0, saleTotal - Number(salePaid || 0));
+
+  function addSaleProduct(product) {
+    if (Number(product.stock_quantity) <= 0) {
+      setSalesError(`${product.name} is out of stock.`);
+      return;
+    }
+
+    setSalesError("");
+    setSalesMessage("");
+
+    setSaleItems(current => {
+      const existing = current.find(item => item.product_id === product.id);
+
+      if (existing) {
+        if (existing.quantity >= Number(product.stock_quantity)) {
+          setSalesError(`Only ${product.stock_quantity} units of ${product.name} are available.`);
+          return current;
+        }
+
+        return current.map(item =>
+          item.product_id === product.id
+            ? { ...item, quantity: item.quantity + 1 }
+            : item
+        );
+      }
+
+      return [...current, { product_id: product.id, quantity: 1 }];
+    });
+  }
+
+  function changeSaleQuantity(productId, quantityValue) {
+    const quantity = Number(quantityValue);
+    const product = products.find(p => p.id === productId);
+
+    if (!product) return;
+
+    if (!Number.isInteger(quantity) || quantity < 1) {
+      setSaleItems(current => current.filter(item => item.product_id !== productId));
+      return;
+    }
+
+    if (quantity > Number(product.stock_quantity)) {
+      setSalesError(`Only ${product.stock_quantity} units are available for ${product.name}.`);
+      return;
+    }
+
+    setSalesError("");
+    setSaleItems(current => current.map(item =>
+      item.product_id === productId ? { ...item, quantity } : item
+    ));
+  }
+
+  function removeSaleItem(productId) {
+    setSaleItems(current => current.filter(item => item.product_id !== productId));
+  }
+
+  async function saveSale(e) {
+    e.preventDefault();
+
+    if (profile?.role !== "company_admin" || !profile?.company_id) {
+      setSalesError("Only a company administrator can make sales.");
+      return;
+    }
+
+    if (saleItems.length === 0) {
+      setSalesError("Please add at least one product.");
+      return;
+    }
+
+    const paid = Number(salePaid || 0);
+
+    if (!Number.isFinite(paid) || paid < 0 || paid > saleTotal) {
+      setSalesError("Enter a valid amount paid.");
+      return;
+    }
+
+    if (paid < saleTotal && !saleCustomer) {
+      setSalesError("Choose a customer when the sale has an unpaid balance.");
+      return;
+    }
+
+    for (const item of saleItems) {
+      const product = products.find(p => p.id === item.product_id);
+
+      if (!product || item.quantity > Number(product.stock_quantity)) {
+        setSalesError(`Stock is not enough for ${product?.name || "one product"}. Refresh and try again.`);
+        return;
+      }
+    }
+
+    setSalesSaving(true);
+    setSalesError("");
+    setSalesMessage("");
+    setLastReceipt(null);
+
+    try {
+      const { data, error: rpcError } = await supabase.rpc(
+        "create_biz_sale",
+        {
+          p_customer_id: saleCustomer || null,
+          p_paid_amount: paid,
+          p_payment_method: salePayment,
+          p_items: saleItems.map(item => ({
+            product_id: item.product_id,
+            quantity: item.quantity
+          }))
+        }
+      );
+
+      if (rpcError) throw rpcError;
+      if (!data?.success) throw new Error("Sale could not be completed.");
+
+      setLastReceipt(data);
+      setSalesMessage("Sale completed successfully.");
+      setSaleItems([]);
+      setSaleCustomer("");
+      setSalePaid("");
+      setSalePayment("Cash");
+      setSaleSearch("");
+
+      await loadSalesPage();
+      await loadDashboard();
+    } catch (err) {
+      setSalesError(err?.message || "Could not complete sale.");
+    } finally {
+      setSalesSaving(false);
+    }
+  }
+
   async function signIn(e) {
     e.preventDefault();
     setBusy(true);
@@ -635,6 +841,7 @@ export default function App() {
     setProducts([]);
     setCustomers([]);
     setSuppliers([]);
+    setSales([]);
     setProfileError("");
   }
 
@@ -699,6 +906,17 @@ export default function App() {
       .toLowerCase().includes(supplierSearch.toLowerCase())
   );
 
+  const availableSaleProducts = products.filter(product =>
+    Number(product.stock_quantity) > 0 &&
+    `${product.name || ""} ${product.sku || ""}`
+      .toLowerCase().includes(saleSearch.toLowerCase())
+  );
+
+  const money = value => Number(value || 0).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+
   return (
     <div className="app-shell">
       {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
@@ -722,6 +940,7 @@ export default function App() {
                 setProductMessage(""); setProductError("");
                 setCustomerMessage(""); setCustomerError("");
                 setSupplierMessage(""); setSupplierError("");
+                setSalesMessage(""); setSalesError("");
               }}>
               <Icon size={18} /><span>{label}</span>
             </button>
@@ -1015,16 +1234,12 @@ export default function App() {
                   {showSupplierForm && (
                     <form className="company-form" onSubmit={saveSupplier}>
                       <h3>{editingSupplier ? "Edit Supplier" : "Add New Supplier"}</h3>
-
                       <label>Supplier Name *</label>
                       <input value={supplierForm.name} onChange={e => setSupplierForm({...supplierForm, name: e.target.value})} placeholder="Enter supplier or business name" required />
-
                       <label>Phone Number</label>
                       <input type="tel" value={supplierForm.phone} onChange={e => setSupplierForm({...supplierForm, phone: e.target.value})} placeholder="Enter supplier phone number" />
-
                       <label>Address</label>
                       <input value={supplierForm.address} onChange={e => setSupplierForm({...supplierForm, address: e.target.value})} placeholder="Enter supplier address" />
-
                       <div className="form-actions">
                         <button className="primary" type="submit" disabled={supplierSaving}>
                           <Save size={16} />{supplierSaving ? "Saving..." : editingSupplier ? "Update Supplier" : "Save Supplier"}
@@ -1039,9 +1254,7 @@ export default function App() {
                       <h3>Suppliers ({suppliers.length})</h3>
                       <button className="outline" onClick={loadSuppliers} disabled={supplierLoading}><RefreshCw size={15} /> Refresh</button>
                     </div>
-
                     <input value={supplierSearch} onChange={e => setSupplierSearch(e.target.value)} placeholder="Search supplier name or phone..." />
-
                     {supplierLoading ? <p className="muted">Loading suppliers...</p> :
                       filteredSuppliers.length === 0 ? <p className="muted">No suppliers found. Add your first supplier.</p> :
                       filteredSuppliers.map(supplier => (
@@ -1058,6 +1271,257 @@ export default function App() {
                           </div>
                         </article>
                       ))}
+                  </div>
+                </>
+              )}
+            </section>
+          ) : page === "Sales" ? (
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h3>Sales & Checkout</h3>
+                  <p className="muted">Choose products, check available stock and complete a sale.</p>
+                </div>
+                <button className="outline" onClick={loadSalesPage} disabled={salesLoading}>
+                  <RefreshCw size={15} /> Refresh
+                </button>
+              </div>
+
+              {profile?.role !== "company_admin" ? (
+                <div className="error">Sales are managed from a company administrator account.</div>
+              ) : (
+                <>
+                  {salesMessage && <div className="status">{salesMessage}</div>}
+                  {salesError && <div className="error">{salesError}</div>}
+
+                  {lastReceipt && (
+                    <div className="panel" style={{border: "1px solid #16a34a", marginBottom: 20}}>
+                      <div style={{display: "flex", alignItems: "center", gap: 10}}>
+                        <ShieldCheck color="green" size={24} />
+                        <div>
+                          <h3>Sale completed!</h3>
+                          <p className="muted">Receipt: {lastReceipt.receipt_number}</p>
+                        </div>
+                      </div>
+                      <div className="profile-line">
+                        <div style={{flex: 1}}>
+                          <small>Total amount</small>
+                          <h2>{money(lastReceipt.total)}</h2>
+                        </div>
+                        <div style={{flex: 1}}>
+                          <small>Paid</small>
+                          <h3>{money(lastReceipt.paid)}</h3>
+                        </div>
+                        <div style={{flex: 1}}>
+                          <small>Balance</small>
+                          <h3>{money(lastReceipt.balance)}</h3>
+                        </div>
+                      </div>
+                      <button className="outline" onClick={() => window.print()}>
+                        <FileText size={16} /> Print receipt
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="company-form">
+                    <h3>1. Select Products</h3>
+                    <p className="muted">Available stock is shown on every product.</p>
+                    <input
+                      value={saleSearch}
+                      onChange={e => setSaleSearch(e.target.value)}
+                      placeholder="Search product name or code..."
+                    />
+
+                    {salesLoading ? <p className="muted">Loading inventory...</p> :
+                      availableSaleProducts.length === 0 ?
+                        <p className="muted">No products available in stock.</p> :
+                        <div className="companies-list">
+                          {availableSaleProducts.map(product => {
+                            const selected = saleItems.find(item => item.product_id === product.id);
+                            return (
+                              <article className="profile-line" key={product.id}>
+                                <div className="profile-icon"><Package /></div>
+                                <div style={{flex: 1, minWidth: 0}}>
+                                  <b>{product.name}</b>
+                                  <small>Code: {product.sku || "—"}</small>
+                                  <small>Price: {money(product.selling_price)} · Available Quantity: {product.stock_quantity}</small>
+                                </div>
+                                <button
+                                  className="primary"
+                                  type="button"
+                                  onClick={() => addSaleProduct(product)}
+                                  disabled={!!selected && selected.quantity >= Number(product.stock_quantity)}
+                                >
+                                  <Plus size={16} /> {selected ? "Add more" : "Add"}
+                                </button>
+                              </article>
+                            );
+                          })}
+                        </div>
+                    }
+                  </div>
+
+                  <form className="company-form" onSubmit={saveSale}>
+                    <h3>2. Sale Items</h3>
+
+                    {saleItems.length === 0 ? (
+                      <p className="muted">No products added yet. Select products above.</p>
+                    ) : (
+                      saleItems.map(item => {
+                        const product = products.find(p => p.id === item.product_id);
+                        if (!product) return null;
+
+                        return (
+                          <article className="profile-line" key={item.product_id}>
+                            <div style={{flex: 1, minWidth: 0}}>
+                              <b>{product.name}</b>
+                              <small>Unit price: {money(product.selling_price)}</small>
+                              <small>Available before sale: {product.stock_quantity}</small>
+                            </div>
+                            <div style={{display: "flex", alignItems: "center", gap: 6}}>
+                              <button type="button" className="outline"
+                                onClick={() => changeSaleQuantity(item.product_id, item.quantity - 1)}>
+                                <Minus size={15} />
+                              </button>
+                              <input
+                                aria-label="Quantity"
+                                type="number"
+                                min="1"
+                                max={product.stock_quantity}
+                                step="1"
+                                value={item.quantity}
+                                onChange={e => changeSaleQuantity(item.product_id, e.target.value)}
+                                style={{width: 65, textAlign: "center"}}
+                              />
+                              <button type="button" className="outline"
+                                disabled={item.quantity >= Number(product.stock_quantity)}
+                                onClick={() => changeSaleQuantity(item.product_id, item.quantity + 1)}>
+                                <Plus size={15} />
+                              </button>
+                              <button type="button" className="outline"
+                                title="Remove item"
+                                onClick={() => removeSaleItem(item.product_id)}>
+                                <Trash2 size={16} />
+                              </button>
+                            </div>
+                            <b>{money(Number(product.selling_price) * item.quantity)}</b>
+                          </article>
+                        );
+                      })
+                    )}
+
+                    <div className="profile-line">
+                      <b>Sale Total</b>
+                      <h2>{money(saleTotal)}</h2>
+                    </div>
+
+                    <h3>3. Customer & Payment</h3>
+                    <label>Customer (Optional for fully paid sales)</label>
+                    <select
+                      value={saleCustomer}
+                      onChange={e => setSaleCustomer(e.target.value)}
+                    >
+                      <option value="">Walk-in / No Customer</option>
+                      {customers.map(customer => (
+                        <option key={customer.id} value={customer.id}>
+                          {customer.name}{customer.phone ? ` — ${customer.phone}` : ""}
+                        </option>
+                      ))}
+                    </select>
+
+                    <label>Payment Method</label>
+                    <select value={salePayment} onChange={e => setSalePayment(e.target.value)}>
+                      <option value="Cash">Cash</option>
+                      <option value="Mobile Money">Mobile Money</option>
+                      <option value="Bank">Bank</option>
+                      <option value="Other">Other</option>
+                    </select>
+
+                    <label>Amount Paid</label>
+                    <input
+                      type="number"
+                      min="0"
+                      max={saleTotal}
+                      step="0.01"
+                      value={salePaid}
+                      onChange={e => setSalePaid(e.target.value)}
+                      placeholder={`Full payment: ${saleTotal.toFixed(2)}`}
+                    />
+
+                    <div className="profile-line">
+                      <div style={{flex: 1}}>
+                        <small>Total</small>
+                        <h3>{money(saleTotal)}</h3>
+                      </div>
+                      <div style={{flex: 1}}>
+                        <small>Paid</small>
+                        <h3>{money(salePaid || 0)}</h3>
+                      </div>
+                      <div style={{flex: 1}}>
+                        <small>Remaining</small>
+                        <h3>{money(saleBalance)}</h3>
+                      </div>
+                    </div>
+
+                    {saleBalance > 0 && (
+                      <div className="error">
+                        This sale has an unpaid balance. Select a customer to record the debt.
+                      </div>
+                    )}
+
+                    <div className="form-actions">
+                      <button
+                        className="primary"
+                        type="submit"
+                        disabled={salesSaving || saleItems.length === 0 || saleTotal <= 0}
+                      >
+                        <ShoppingCart size={17} />
+                        {salesSaving ? "Processing sale..." : "Complete Sale"}
+                      </button>
+                      <button
+                        className="outline"
+                        type="button"
+                        onClick={() => {
+                          setSaleItems([]);
+                          setSaleCustomer("");
+                          setSalePaid("");
+                          setSalesError("");
+                        }}
+                      >
+                        Clear Sale
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="companies-list">
+                    <div className="panel-head">
+                      <div>
+                        <h3>Recent Sales</h3>
+                        <p className="muted">Your latest 30 sales.</p>
+                      </div>
+                    </div>
+
+                    {salesLoading ? <p className="muted">Loading sales...</p> :
+                      sales.length === 0 ? <p className="muted">No sales recorded yet.</p> :
+                      sales.map(sale => {
+                        const customer = customers.find(c => c.id === sale.customer_id);
+                        return (
+                          <article className="profile-line" key={sale.id}>
+                            <div className="profile-icon"><FileText /></div>
+                            <div style={{flex: 1, minWidth: 0}}>
+                              <b>{sale.receipt_number || "Sale"}</b>
+                              <small>{customer?.name || "Walk-in / No Customer"}</small>
+                              <small>{new Date(sale.created_at).toLocaleString()}</small>
+                              <small>Paid: {money(sale.paid_amount)} · Balance: {money(sale.balance)}</small>
+                            </div>
+                            <div style={{textAlign: "right"}}>
+                              <b>{money(sale.total_amount)}</b>
+                              <small>{Number(sale.balance) > 0 ? "Unpaid balance" : "Paid"}</small>
+                            </div>
+                          </article>
+                        );
+                      })
+                    }
                   </div>
                 </>
               )}
