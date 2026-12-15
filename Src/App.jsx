@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import {
   LayoutDashboard, Building2, Users, Package, ShoppingCart, HandCoins,
   Truck, FileText, BarChart3, Settings, LogOut, Menu, X, Search,
-  Bell, RefreshCw, ShieldCheck, Wallet, CircleDollarSign
+  Bell, RefreshCw, ShieldCheck, Wallet, CircleDollarSign, Plus,
+  Building, Mail, Phone, MapPin
 } from "lucide-react";
 import { supabase } from "./lib/Supabase.js";
 
@@ -30,6 +31,22 @@ export default function App() {
   const [page, setPage] = useState("Dashboard");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profile, setProfile] = useState(null);
+
+  const [companies, setCompanies] = useState([]);
+  const [companyLoading, setCompanyLoading] = useState(false);
+  const [companySaving, setCompanySaving] = useState(false);
+  const [companyError, setCompanyError] = useState("");
+  const [companyMessage, setCompanyMessage] = useState("");
+  const [showCompanyForm, setShowCompanyForm] = useState(false);
+
+  const [companyForm, setCompanyForm] = useState({
+    name: "",
+    email: "",
+    phone: "",
+    address: "",
+    baseCurrent: ""
+  });
+
   const [stats, setStats] = useState({
     companies: "—",
     customers: "—",
@@ -53,6 +70,12 @@ export default function App() {
   useEffect(() => {
     if (session?.user) loadDashboard();
   }, [session]);
+
+  useEffect(() => {
+    if (page === "Companies" && profile?.role === "super_admin") {
+      loadCompanies();
+    }
+  }, [page, profile]);
 
   async function loadDashboard() {
     if (!session?.user) return;
@@ -85,6 +108,73 @@ export default function App() {
     });
   }
 
+  async function loadCompanies() {
+    setCompanyLoading(true);
+    setCompanyError("");
+
+    const { data, error: e } = await supabase
+      .from("companies")
+      .select('id, name, "Email", "Phone", "Adress", "Base current"')
+      .order("name", { ascending: true });
+
+    if (e) {
+      setCompanyError(e.message);
+      setCompanies([]);
+    } else {
+      setCompanies(data || []);
+    }
+
+    setCompanyLoading(false);
+  }
+
+  async function addCompany(e) {
+    e.preventDefault();
+
+    if (profile?.role !== "super_admin") {
+      setCompanyError("Only Super Admin can register companies.");
+      return;
+    }
+
+    if (!companyForm.name.trim()) {
+      setCompanyError("Company name is required.");
+      return;
+    }
+
+    setCompanySaving(true);
+    setCompanyError("");
+    setCompanyMessage("");
+
+    const { error: insertError } = await supabase
+      .from("companies")
+      .insert({
+        name: companyForm.name.trim(),
+        Email: companyForm.email.trim() || null,
+        Phone: companyForm.phone.trim() || null,
+        Adress: companyForm.address.trim() || null,
+        "Base current": companyForm.baseCurrent.trim() || null
+      });
+
+    if (insertError) {
+      setCompanyError(insertError.message);
+    } else {
+      setCompanyMessage("Company registered successfully.");
+
+      setCompanyForm({
+        name: "",
+        email: "",
+        phone: "",
+        address: "",
+        baseCurrent: ""
+      });
+
+      setShowCompanyForm(false);
+      await loadCompanies();
+      await loadDashboard();
+    }
+
+    setCompanySaving(false);
+  }
+
   async function signIn(e) {
     e.preventDefault();
     setBusy(true);
@@ -98,7 +188,6 @@ export default function App() {
         });
 
       if (signInError) throw signInError;
-
     } catch (err) {
       setError(err.message || "Email or password is incorrect");
     } finally {
@@ -109,6 +198,7 @@ export default function App() {
   async function signOut() {
     await supabase.auth.signOut();
     setProfile(null);
+    setCompanies([]);
   }
 
   if (checking) {
@@ -139,7 +229,6 @@ export default function App() {
 
           <form onSubmit={signIn}>
             <label>Email address</label>
-
             <input
               type="email"
               value={email}
@@ -150,7 +239,6 @@ export default function App() {
             />
 
             <label>Password</label>
-
             <input
               type="password"
               value={password}
@@ -162,10 +250,7 @@ export default function App() {
 
             {error && <div className="error">{error}</div>}
 
-            <button
-              className="primary full"
-              disabled={busy}
-            >
+            <button className="primary full" disabled={busy}>
               {busy ? "Signing in..." : "Sign in"}
             </button>
           </form>
@@ -198,12 +283,10 @@ export default function App() {
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
         <div className="brand">
           <div className="brand-mark small">D</div>
-
           <div>
             <b>DALXE</b>
             <small>CREATIVE</small>
           </div>
-
           <button
             className="close-menu"
             onClick={() => setMobileOpen(false)}
@@ -218,14 +301,12 @@ export default function App() {
           {nav.map(([label, Icon]) => (
             <button
               key={label}
-              className={
-                page === label
-                  ? "nav-item active"
-                  : "nav-item"
-              }
+              className={page === label ? "nav-item active" : "nav-item"}
               onClick={() => {
                 setPage(label);
                 setMobileOpen(false);
+                setCompanyMessage("");
+                setCompanyError("");
               }}
             >
               <Icon size={18} />
@@ -240,10 +321,7 @@ export default function App() {
             <span>Protected workspace</span>
           </div>
 
-          <button
-            className="nav-item logout"
-            onClick={signOut}
-          >
+          <button className="nav-item logout" onClick={signOut}>
             <LogOut size={18} />
             Sign out
           </button>
@@ -268,10 +346,7 @@ export default function App() {
               <Search size={18} />
             </button>
 
-            <button
-              className="icon-btn"
-              aria-label="Notifications"
-            >
+            <button className="icon-btn" aria-label="Notifications">
               <Bell size={18} />
             </button>
 
@@ -286,22 +361,15 @@ export default function App() {
           <div className="welcome-row">
             <div>
               <p className="eyebrow">OVERVIEW</p>
-
               <h1>
-                {page === "Dashboard"
-                  ? "Business dashboard"
-                  : page}
+                {page === "Dashboard" ? "Business dashboard" : page}
               </h1>
-
               <p className="muted">
                 Manage your operations from one simple workspace.
               </p>
             </div>
 
-            <button
-              className="outline"
-              onClick={loadDashboard}
-            >
+            <button className="outline" onClick={loadDashboard}>
               <RefreshCw size={16} />
               Refresh
             </button>
@@ -318,7 +386,6 @@ export default function App() {
                     with DALXE CREATIVE.
                   </span>
                 </div>
-
                 <div className="banner-icon">
                   <CircleDollarSign size={48} />
                 </div>
@@ -329,12 +396,10 @@ export default function App() {
                   <article className="stat-card" key={name}>
                     <div className="stat-top">
                       <span>{name}</span>
-
                       <div className="stat-icon">
                         <Icon size={19} />
                       </div>
                     </div>
-
                     <strong>{value}</strong>
                     <small>{desc}</small>
                   </article>
@@ -349,7 +414,6 @@ export default function App() {
                       Your DALXE CREATIVE account is connected.
                     </p>
                   </div>
-
                   <span className="status">
                     <i /> Connected
                   </span>
@@ -359,14 +423,10 @@ export default function App() {
                   <div className="profile-icon">
                     <Wallet />
                   </div>
-
                   <div>
                     <b>
-                      {profile?.full_name ||
-                        session.user.email ||
-                        "DALXE"}
+                      {profile?.full_name || session.user.email || "DALXE"}
                     </b>
-
                     <small>
                       {profile?.role || "Account"}
                       {profile?.company_id
@@ -377,20 +437,177 @@ export default function App() {
                 </div>
               </section>
             </>
+          ) : page === "Companies" ? (
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h3>Company Management</h3>
+                  <p className="muted">
+                    Register and manage business workspaces.
+                  </p>
+                </div>
+
+                {profile?.role === "super_admin" && (
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      setShowCompanyForm(!showCompanyForm);
+                      setCompanyError("");
+                      setCompanyMessage("");
+                    }}
+                  >
+                    <Plus size={17} />
+                    Add Company
+                  </button>
+                )}
+              </div>
+
+              {profile?.role !== "super_admin" ? (
+                <div className="error">
+                  Only Super Admin can manage companies.
+                </div>
+              ) : (
+                <>
+                  {companyMessage && (
+                    <div className="status">{companyMessage}</div>
+                  )}
+
+                  {companyError && (
+                    <div className="error">{companyError}</div>
+                  )}
+
+                  {showCompanyForm && (
+                    <form className="company-form" onSubmit={addCompany}>
+                      <h3>Register New Company</h3>
+
+                      <label>Company Name *</label>
+                      <input
+                        value={companyForm.name}
+                        onChange={e => setCompanyForm({
+                          ...companyForm,
+                          name: e.target.value
+                        })}
+                        placeholder="Enter company name"
+                        required
+                      />
+
+                      <label>Company Email</label>
+                      <input
+                        type="email"
+                        value={companyForm.email}
+                        onChange={e => setCompanyForm({
+                          ...companyForm,
+                          email: e.target.value
+                        })}
+                        placeholder="company@example.com"
+                      />
+
+                      <label>Phone Number</label>
+                      <input
+                        value={companyForm.phone}
+                        onChange={e => setCompanyForm({
+                          ...companyForm,
+                          phone: e.target.value
+                        })}
+                        placeholder="Enter phone number"
+                      />
+
+                      <label>Address</label>
+                      <input
+                        value={companyForm.address}
+                        onChange={e => setCompanyForm({
+                          ...companyForm,
+                          address: e.target.value
+                        })}
+                        placeholder="Enter company address"
+                      />
+
+                      <label>Base Currency</label>
+                      <input
+                        value={companyForm.baseCurrent}
+                        onChange={e => setCompanyForm({
+                          ...companyForm,
+                          baseCurrent: e.target.value
+                        })}
+                        placeholder="Example: USD"
+                      />
+
+                      <div className="form-actions">
+                        <button
+                          type="submit"
+                          className="primary"
+                          disabled={companySaving}
+                        >
+                          {companySaving ? "Saving..." : "Save Company"}
+                        </button>
+
+                        <button
+                          type="button"
+                          className="outline"
+                          onClick={() => setShowCompanyForm(false)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div className="companies-list">
+                    <div className="panel-head">
+                      <h3>Registered Companies</h3>
+                      <button
+                        className="outline"
+                        onClick={loadCompanies}
+                        disabled={companyLoading}
+                      >
+                        <RefreshCw size={15} />
+                        Refresh
+                      </button>
+                    </div>
+
+                    {companyLoading ? (
+                      <p className="muted">Loading companies...</p>
+                    ) : companies.length === 0 ? (
+                      <p className="muted">
+                        No companies registered yet.
+                      </p>
+                    ) : (
+                      companies.map(company => (
+                        <article className="profile-line" key={company.id}>
+                          <div className="profile-icon">
+                            <Building />
+                          </div>
+                          <div>
+                            <b>{company.name}</b>
+                            <small>
+                              {company.Email || "No email"}
+                              {" · "}
+                              {company.Phone || "No phone"}
+                            </small>
+                            <small>
+                              {company.Adress || "No address"}
+                              {" · "}
+                              {company["Base current"] || "No currency"}
+                            </small>
+                          </div>
+                        </article>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
           ) : (
             <section className="panel empty-panel">
               <div className="empty-icon">
                 <Settings size={26} />
               </div>
-
               <h3>{page} module</h3>
-
               <p className="muted">
                 This module is prepared in the navigation.
                 Its full data-entry workflow will be connected
                 in the next development stage.
               </p>
-
               <button
                 className="primary"
                 onClick={() => setPage("Dashboard")}
