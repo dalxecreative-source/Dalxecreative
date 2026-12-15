@@ -23,7 +23,7 @@ const nav = [
 export default function App() {
   const [session, setSession] = useState(null);
   const [checking, setChecking] = useState(true);
-  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -91,39 +91,16 @@ export default function App() {
     setError("");
 
     try {
-      const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/username-login`,
-        {
-          method: "POST",
-          headers: {
-  "Content-Type": "application/json",
-  apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-  Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`
-},
-          body: JSON.stringify({
-            username: username.trim(),
-            password
-          })
-        }
-      );
+      const { error: signInError } =
+        await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password
+        });
 
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(
-          result.error || "Username or password is incorrect"
-        );
-      }
-
-      const { error: sessionError } = await supabase.auth.setSession({
-        access_token: result.access_token,
-        refresh_token: result.refresh_token
-      });
-
-      if (sessionError) throw sessionError;
+      if (signInError) throw signInError;
 
     } catch (err) {
-      setError(err.message || "Login failed. Please try again.");
+      setError(err.message || "Email or password is incorrect");
     } finally {
       setBusy(false);
     }
@@ -161,14 +138,14 @@ export default function App() {
           </p>
 
           <form onSubmit={signIn}>
-            <label>Username</label>
+            <label>Email address</label>
 
             <input
-              type="text"
-              value={username}
-              onChange={e => setUsername(e.target.value)}
-              placeholder="Enter your username"
-              autoComplete="username"
+              type="email"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              placeholder="Enter your Gmail"
+              autoComplete="email"
               required
             />
 
@@ -299,7 +276,7 @@ export default function App() {
             </button>
 
             <div className="avatar">
-              {(profile?.full_name || profile?.username || "D")
+              {(profile?.full_name || session.user.email || "D")
                 .charAt(0).toUpperCase()}
             </div>
           </div>
@@ -386,7 +363,7 @@ export default function App() {
                   <div>
                     <b>
                       {profile?.full_name ||
-                        profile?.username ||
+                        session.user.email ||
                         "DALXE"}
                     </b>
 
