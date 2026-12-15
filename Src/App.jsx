@@ -760,7 +760,7 @@ export default function App() {
       .from("biz_debts")
       .select("*")
       .eq("company_id", profile.company_id)
-      .order("created_at", { ascending: false });
+      .order("created_at", { ascending: true });
 
     if (e) {
       setDebtsError(e.message);
@@ -772,8 +772,49 @@ export default function App() {
     setDebtsLoading(false);
   }
 
-  async function openDebt(debt) {
-    setSelectedDebt(debt);
+  // Halkaan waxaan ku ururinaynaa deymihii macmiil kasta.
+  function makeDebtGroups(sourceDebts = debts) {
+    const groups = new Map();
+
+    sourceDebts.forEach(debt => {
+      const key = debt.customer_id || `unknown-${debt.id}`;
+
+      if (!groups.has(key)) {
+        groups.set(key, {
+          customer_id: debt.customer_id,
+          id: key,
+          debts: [],
+          original_amount: 0,
+          paid_amount: 0,
+          balance: 0,
+          created_at: debt.created_at
+        });
+      }
+
+      const group = groups.get(key);
+      group.debts.push(debt);
+      group.original_amount += Number(debt.original_amount || 0);
+      group.paid_amount += Number(debt.paid_amount || 0);
+      group.balance += Number(debt.balance || 0);
+
+      if (
+        new Date(debt.created_at).getTime() <
+        new Date(group.created_at).getTime()
+      ) {
+        group.created_at = debt.created_at;
+      }
+    });
+
+    return Array.from(groups.values()).map(group => ({
+      ...group,
+      debts: [...group.debts].sort(
+        (a, b) => new Date(a.created_at) - new Date(b.created_at)
+      )
+    }));
+  }
+
+  async function openDebt(group) {
+    setSelectedDebt(group);
     setPaymentAmount("");
     setPaymentMethod("Cash");
     setPaymentNote("");
@@ -781,11 +822,18 @@ export default function App() {
     setDebtsError("");
     setPaymentsLoading(true);
 
+    const debtIds = group.debts.map(debt => debt.id);
+
+    if (!debtIds.length) {
+      setPaymentsLoading(false);
+      return;
+    }
+
     const { data, error: e } = await supabase
       .from("biz_debt_payments")
       .select("*")
       .eq("company_id", profile.company_id)
-      .eq("debt_id", debt.id)
+      .in("debt_id", debtIds)
       .order("created_at", { ascending: false });
 
     if (e) {
@@ -797,19 +845,40 @@ export default function App() {
     setPaymentsLoading(false);
   }
 
+  // Lacagta waxaa laga jarayaa deyntii ugu horraysay.
   async function saveDebtPayment(e) {
     e.preventDefault();
 
-    if (!selectedDebt?.sale_id) {
-      setDebtsError("This debt is not linked to a sale and cannot be paid here.");
+    if (!selectedDebt?.debts?.length) {
+      setDebtsError("Select a customer debt first.");
       return;
     }
 
     const amount = Number(paymentAmount);
-    const balance = Number(selectedDebt.balance || 0);
+    const customerBalance = Number(selectedDebt.balance || 0);
 
-    if (!Number.isFinite(amount) || amount <= 0 || amount > balance) {
-      setDebtsError("Enter a valid payment amount not exceeding the remaining debt.");
+    if (
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      amount > customerBalance
+    ) {
+      setDebtsError("Enter a valid payment amount not exceeding the customer's total remaining debt.");
+      return;
+    }
+
+    const openRows = [...selectedDebt.debts]
+      .filter(debt => Number(debt.balance || 0) > 0)
+      .sort((a, b) =>
+        new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      );
+
+    // Hubi in dhammaan deymuhu leeyihiin sale_id ka hor inta aan lacag la qaadin.
+    const missingSale = openRows.find(debt => !debt.sale_id);
+
+    if (missingSale) {
+      setDebtsError(
+        "One or more debt records are not linked to a sale. No payment was made. Please check the debt records."
+      );
       return;
     }
 
@@ -818,20 +887,48 @@ export default function App() {
     setDebtsMessage("");
 
     try {
-      const { data, error: rpcError } = await supabase.rpc(
-        "record_biz_debt_payment",
-        {
-          p_sale_id: selectedDebt.sale_id,
-          p_amount: amount,
-          p_payment_method: paymentMethod,
-          p_note: paymentNote.trim() || null
+      let remainingPayment = amount;
+      let completedPayments = 0;
+
+      for (const debt of openRows) {
+        if (remainingPayment <= 0) break;
+
+        const debtBalance = Number(debt.balance || 0);
+        const amountForThisDebt = Math.min(remainingPayment, debtBalance);
+
+        if (amountForThisDebt <= 0) continue;
+
+        const { data, error: rpcError } = await supabase.rpc(
+          "record_biz_debt_payment",
+          {
+            p_sale_id: debt.sale_id,
+            p_amount: amountForThisDebt,
+            p_payment_method: paymentMethod,
+            p_note: paymentNote.trim() || null
+          }
+        );
+
+        if (rpcError) {
+          throw new Error(
+            completedPayments > 0
+              ? `Some payment was saved, but a later payment failed: ${rpcError.message}. Refresh the debt records to see the updated balance.`
+              : rpcError.message
+          );
         }
-      );
 
-      if (rpcError) throw rpcError;
-      if (!data?.success) throw new Error("Payment could not be saved.");
+        if (!data?.success) {
+          throw new Error("Payment could not be saved.");
+        }
 
-      setDebtsMessage("Debt payment saved successfully.");
+        remainingPayment -= amountForThisDebt;
+        completedPayments++;
+      }
+
+      if (remainingPayment > 0.001) {
+        throw new Error("The full payment could not be allocated.");
+      }
+
+      setDebtsMessage("Customer payment saved successfully.");
       setPaymentAmount("");
       setPaymentNote("");
 
@@ -839,28 +936,27 @@ export default function App() {
       await loadSalesPage();
       await loadDashboard();
 
-      const { data: updatedDebt, error: debtError } = await supabase
+      const { data: refreshedDebts, error: refreshError } = await supabase
         .from("biz_debts")
         .select("*")
-        .eq("id", selectedDebt.id)
         .eq("company_id", profile.company_id)
-        .single();
+        .order("created_at", { ascending: true });
 
-      if (debtError) throw debtError;
+      if (refreshError) throw refreshError;
 
-      setSelectedDebt(updatedDebt);
+      setDebts(refreshedDebts || []);
 
-      const { data: paymentRows, error: historyError } = await supabase
-        .from("biz_debt_payments")
-        .select("*")
-        .eq("company_id", profile.company_id)
-        .eq("debt_id", updatedDebt.id)
-        .order("created_at", { ascending: false });
+      const updatedGroup = makeDebtGroups(refreshedDebts || [])
+        .find(item => item.customer_id === selectedDebt.customer_id);
 
-      if (historyError) throw historyError;
-      setDebtPayments(paymentRows || []);
+      if (updatedGroup) {
+        await openDebt(updatedGroup);
+      } else {
+        setSelectedDebt(null);
+      }
     } catch (err) {
       setDebtsError(err?.message || "Could not save debt payment.");
+      await loadDebts();
     } finally {
       setPaymentSaving(false);
     }
@@ -1208,15 +1304,22 @@ export default function App() {
     return text.includes(invoiceSearch.toLowerCase());
   });
 
-  const filteredDebts = debts.filter(debt => {
-    const sale = sales.find(s => s.id === debt.sale_id);
-    const text = `${debtCustomerName(debt)} ${debt.description || ""} ${sale?.receipt_number || ""} ${debt.status || ""}`.toLowerCase();
+  const debtGroups = makeDebtGroups();
+
+  const filteredDebts = debtGroups.filter(group => {
+    const customer = customers.find(c => c.id === group.customer_id);
+    const debtText = group.debts.map(debt => {
+      const sale = sales.find(s => s.id === debt.sale_id);
+      return `${debt.description || ""} ${sale?.receipt_number || ""} ${debt.status || ""}`;
+    }).join(" ");
+
+    const text = `${customer?.name || "Unknown Customer"} ${customer?.phone || ""} ${debtText}`.toLowerCase();
     return text.includes(debtSearch.toLowerCase());
   });
 
   const totalDebtBalance = debts.reduce((sum, d) => sum + Number(d.balance || 0), 0);
   const totalDebtPaid = debts.reduce((sum, d) => sum + Number(d.paid_amount || 0), 0);
-  const unpaidDebts = debts.filter(d => Number(d.balance || 0) > 0);
+  const unpaidDebts = debtGroups.filter(group => Number(group.balance || 0) > 0);
 
   return (
     <div className="app-shell">
@@ -1714,7 +1817,7 @@ export default function App() {
               <div className="panel-head">
                 <div>
                   <h3>Debt Management</h3>
-                  <p className="muted">Track customer debts and record payments.</p>
+                  <p className="muted">Customer debts are grouped together. Every new debt is added to the same customer total.</p>
                 </div>
                 <button className="outline" onClick={async () => {await loadDebts();await loadSalesPage();}} disabled={debtsLoading}>
                   <RefreshCw size={15}/> Refresh
@@ -1730,29 +1833,29 @@ export default function App() {
 
                   <div className="stats-grid">
                     <article className="stat-card">
-                      <div className="stat-top"><span>Total Debt</span><Wallet size={19}/></div>
+                      <div className="stat-top"><span>Total Remaining Debt</span><Wallet size={19}/></div>
                       <strong>{money(totalDebtBalance)}</strong>
-                      <small>Remaining customer balances</small>
+                      <small>All customers' remaining balances</small>
                     </article>
                     <article className="stat-card">
-                      <div className="stat-top"><span>Collected</span><ShieldCheck size={19}/></div>
+                      <div className="stat-top"><span>Total Collected</span><ShieldCheck size={19}/></div>
                       <strong>{money(totalDebtPaid)}</strong>
                       <small>Payments against debts</small>
                     </article>
                     <article className="stat-card">
-                      <div className="stat-top"><span>Open Debts</span><HandCoins size={19}/></div>
+                      <div className="stat-top"><span>Customers with Debt</span><HandCoins size={19}/></div>
                       <strong>{unpaidDebts.length}</strong>
-                      <small>Customers with balances</small>
+                      <small>Customers with remaining balances</small>
                     </article>
                   </div>
 
-                  <input value={debtSearch} onChange={e => setDebtSearch(e.target.value)} placeholder="Search customer, receipt or debt..."/>
+                  <input value={debtSearch} onChange={e => setDebtSearch(e.target.value)} placeholder="Search customer name, phone or receipt..."/>
 
                   {selectedDebt && (
                     <div className="company-form">
                       <div className="panel-head">
                         <div>
-                          <h3>Debt Details</h3>
+                          <h3>Customer Debt Details</h3>
                           <p className="muted">{debtCustomerName(selectedDebt)}</p>
                         </div>
                         <button className="outline" onClick={() => {setSelectedDebt(null);setDebtPayments([]);}}>
@@ -1761,20 +1864,39 @@ export default function App() {
                       </div>
 
                       <div className="profile-line" style={{flexWrap:"wrap",gap:15}}>
-                        <div style={{flex:"1 1 130px"}}><small>Original Debt</small><h3>{money(selectedDebt.original_amount)}</h3></div>
-                        <div style={{flex:"1 1 130px"}}><small>Paid</small><h3>{money(selectedDebt.paid_amount)}</h3></div>
-                        <div style={{flex:"1 1 130px"}}><small>Remaining</small><h3>{money(selectedDebt.balance)}</h3></div>
+                        <div style={{flex:"1 1 130px"}}><small>Total Original Debt</small><h3>{money(selectedDebt.original_amount)}</h3></div>
+                        <div style={{flex:"1 1 130px"}}><small>Total Paid</small><h3>{money(selectedDebt.paid_amount)}</h3></div>
+                        <div style={{flex:"1 1 130px"}}><small>Total Remaining</small><h3>{money(selectedDebt.balance)}</h3></div>
                       </div>
 
-                      <p><b>Debt:</b> {selectedDebt.description || "Sale debt"}</p>
-                      <p><b>Date:</b> {new Date(selectedDebt.created_at).toLocaleString()}</p>
-                      <p><b>Status:</b> {Number(selectedDebt.balance) <= 0 ? "Paid" : Number(selectedDebt.paid_amount) > 0 ? "Partially Paid" : "Unpaid"}</p>
+                      <div className="companies-list">
+                        <h3>All Debt Transactions ({selectedDebt.debts.length})</h3>
+                        {selectedDebt.debts.map((debt, index) => {
+                          const sale = sales.find(s => s.id === debt.sale_id);
+                          return (
+                            <article className="profile-line" key={debt.id}>
+                              <div className="profile-icon"><FileText/></div>
+                              <div style={{flex:1,minWidth:0}}>
+                                <b>Debt #{index + 1} · {money(debt.original_amount)}</b>
+                                <small>{sale?.receipt_number || debt.description || "Credit sale"}</small>
+                                <small>Taken: {new Date(debt.created_at).toLocaleString()}</small>
+                                <small>Paid: {money(debt.paid_amount)} · Remaining: {money(debt.balance)}</small>
+                              </div>
+                              <div style={{textAlign:"right"}}>
+                                <b>{money(debt.balance)}</b>
+                                <small>{Number(debt.balance) <= 0 ? "Paid" : Number(debt.paid_amount) > 0 ? "Partial" : "Unpaid"}</small>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
 
                       {Number(selectedDebt.balance) > 0 && (
                         <form onSubmit={saveDebtPayment}>
-                          <h3>Record Debt Payment</h3>
+                          <h3>Receive Customer Payment</h3>
+                          <p className="muted">Payment will first clear the oldest debt, then move to newer debts if money remains.</p>
                           <label>Payment Amount *</label>
-                          <input type="number" min="0.01" max={selectedDebt.balance} step="0.01" value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)} required placeholder={`Remaining: ${money(selectedDebt.balance)}`}/>
+                          <input type="number" min="0.01" max={selectedDebt.balance} step="0.01" value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)} required placeholder={`Total remaining: ${money(selectedDebt.balance)}`}/>
 
                           <label>Payment Method</label>
                           <select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value)}>
@@ -1788,13 +1910,13 @@ export default function App() {
                           <input value={paymentNote} onChange={e => setPaymentNote(e.target.value)} placeholder="Payment note"/>
 
                           <button className="primary" type="submit" disabled={paymentSaving}>
-                            <Save size={16}/>{paymentSaving ? "Saving payment..." : "Save Payment"}
+                            <Save size={16}/>{paymentSaving ? "Saving payment..." : "Save Customer Payment"}
                           </button>
                         </form>
                       )}
 
                       <div className="companies-list">
-                        <h3><History size={17}/> Payment History</h3>
+                        <h3><History size={17}/> All Payment History</h3>
                         {paymentsLoading ? <p className="muted">Loading payment history...</p> :
                           debtPayments.length === 0 ? <p className="muted">No payments recorded yet.</p> :
                           debtPayments.map(payment => (
@@ -1818,22 +1940,23 @@ export default function App() {
 
                     {debtsLoading ? <p className="muted">Loading debts...</p> :
                       filteredDebts.length === 0 ? <p className="muted">No debt records found. New credit sales will appear here.</p> :
-                      filteredDebts.map(debt => {
-                        const sale = sales.find(s => s.id === debt.sale_id);
+                      filteredDebts.map(group => {
+                        const customer = customers.find(c => c.id === group.customer_id);
                         return (
-                          <article className="profile-line" key={debt.id}>
+                          <article className="profile-line" key={group.id}>
                             <div className="profile-icon"><HandCoins/></div>
                             <div style={{flex:1,minWidth:0}}>
-                              <b>{debtCustomerName(debt)}</b>
-                              <small>{sale?.receipt_number || debt.description || "Debt record"}</small>
-                              <small>{new Date(debt.created_at).toLocaleDateString()}</small>
-                              <small>Original: {money(debt.original_amount)} · Paid: {money(debt.paid_amount)}</small>
-                              <small>Remaining: {money(debt.balance)}</small>
+                              <b>{customer?.name || "Unknown Customer"}</b>
+                              <small>{customer?.phone || "No phone number"}</small>
+                              <small>{group.debts.length} debt transaction(s)</small>
+                              <small>Original total: {money(group.original_amount)}</small>
+                              <small>Paid total: {money(group.paid_amount)}</small>
+                              <small>Remaining total: {money(group.balance)}</small>
                             </div>
                             <div style={{textAlign:"right"}}>
-                              <b>{money(debt.balance)}</b>
-                              <small>{Number(debt.balance) <= 0 ? "Paid" : Number(debt.paid_amount) > 0 ? "Partial" : "Unpaid"}</small>
-                              <button className="outline" style={{marginTop:8}} onClick={() => openDebt(debt)}>
+                              <b>{money(group.balance)}</b>
+                              <small>{Number(group.balance) <= 0 ? "Paid" : "Outstanding"}</small>
+                              <button className="outline" style={{marginTop:8}} onClick={() => openDebt(group)}>
                                 <Eye size={15}/> View / Pay
                               </button>
                             </div>
