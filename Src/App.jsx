@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import {
   LayoutDashboard, Building2, Users, Package, ShoppingCart, HandCoins,
@@ -680,9 +679,11 @@ export default function App() {
     setSalesLoading(false);
   }
 
+  // Sale total wuxuu isticmaalaa qiimaha iibka, mana taabto qiimaha Inventory-ga.
   const saleTotal = saleItems.reduce((sum, item) => {
-    const product = products.find(p => p.id === item.product_id);
-    return sum + (Number(product?.selling_price || 0) * Number(item.quantity || 0));
+    return sum + (
+      Number(item.unit_price || 0) * Number(item.quantity || 0)
+    );
   }, 0);
 
   const saleBalance = Math.max(0, saleTotal - Number(salePaid || 0));
@@ -712,7 +713,14 @@ export default function App() {
         );
       }
 
-      return [...current, { product_id: product.id, quantity: 1 }];
+      return [
+        ...current,
+        {
+          product_id: product.id,
+          quantity: 1,
+          unit_price: Number(product.selling_price || 0)
+        }
+      ];
     });
   }
 
@@ -738,6 +746,14 @@ export default function App() {
     ));
   }
 
+  function changeSalePrice(productId, priceValue) {
+    setSaleItems(current => current.map(item =>
+      item.product_id === productId
+        ? { ...item, unit_price: priceValue }
+        : item
+    ));
+  }
+
   function removeSaleItem(productId) {
     setSaleItems(current => current.filter(item => item.product_id !== productId));
   }
@@ -753,6 +769,15 @@ export default function App() {
     if (saleItems.length === 0) {
       setSalesError("Please add at least one product.");
       return;
+    }
+
+    for (const item of saleItems) {
+      const price = Number(item.unit_price);
+
+      if (!Number.isFinite(price) || price < 0 || item.unit_price === "") {
+        setSalesError("Enter a valid selling price for every product.");
+        return;
+      }
     }
 
     const paid = Number(salePaid || 0);
@@ -790,7 +815,8 @@ export default function App() {
           p_payment_method: salePayment,
           p_items: saleItems.map(item => ({
             product_id: item.product_id,
-            quantity: item.quantity
+            quantity: item.quantity,
+            unit_price: Number(item.unit_price)
           }))
         }
       );
@@ -813,9 +839,8 @@ export default function App() {
     } finally {
       setSalesSaving(false);
     }
-  }
-
-  async function signIn(e) {
+      }
+    async function signIn(e) {
     e.preventDefault();
     setBusy(true);
     setError("");
@@ -1280,7 +1305,7 @@ export default function App() {
               <div className="panel-head">
                 <div>
                   <h3>Sales & Checkout</h3>
-                  <p className="muted">Choose products, check available stock and complete a sale.</p>
+                  <p className="muted">Choose products, edit the selling price, check stock and complete a sale.</p>
                 </div>
                 <button className="outline" onClick={loadSalesPage} disabled={salesLoading}>
                   <RefreshCw size={15} /> Refresh
@@ -1325,7 +1350,7 @@ export default function App() {
 
                   <div className="company-form">
                     <h3>1. Select Products</h3>
-                    <p className="muted">Available stock is shown on every product.</p>
+                    <p className="muted">The Inventory price is the default. You can change it for each sale below.</p>
                     <input
                       value={saleSearch}
                       onChange={e => setSaleSearch(e.target.value)}
@@ -1344,7 +1369,7 @@ export default function App() {
                                 <div style={{flex: 1, minWidth: 0}}>
                                   <b>{product.name}</b>
                                   <small>Code: {product.sku || "—"}</small>
-                                  <small>Price: {money(product.selling_price)} · Available Quantity: {product.stock_quantity}</small>
+                                  <small>Inventory price: {money(product.selling_price)} · Available Quantity: {product.stock_quantity}</small>
                                 </div>
                                 <button
                                   className="primary"
@@ -1375,9 +1400,22 @@ export default function App() {
                           <article className="profile-line" key={item.product_id}>
                             <div style={{flex: 1, minWidth: 0}}>
                               <b>{product.name}</b>
-                              <small>Unit price: {money(product.selling_price)}</small>
+                              <small>Inventory price: {money(product.selling_price)}</small>
+                              <label style={{display: "block", marginTop: 8}}>
+                                Your selling price
+                              </label>
+                              <input
+                                aria-label={`Selling price for ${product.name}`}
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={item.unit_price}
+                                onChange={e => changeSalePrice(item.product_id, e.target.value)}
+                                style={{width: 130}}
+                              />
                               <small>Available before sale: {product.stock_quantity}</small>
                             </div>
+
                             <div style={{display: "flex", alignItems: "center", gap: 6}}>
                               <button type="button" className="outline"
                                 onClick={() => changeSaleQuantity(item.product_id, item.quantity - 1)}>
@@ -1404,7 +1442,8 @@ export default function App() {
                                 <Trash2 size={16} />
                               </button>
                             </div>
-                            <b>{money(Number(product.selling_price) * item.quantity)}</b>
+
+                            <b>{money(Number(item.unit_price || 0) * item.quantity)}</b>
                           </article>
                         );
                       })
@@ -1543,4 +1582,4 @@ export default function App() {
       </main>
     </div>
   );
-}
+                      }
