@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Building2, Users, Package, ShoppingCart, HandCoins,
   Truck, FileText, BarChart3, Settings, LogOut, Menu, X, Search,
   Bell, RefreshCw, ShieldCheck, Wallet, CircleDollarSign, Plus,
-  Building
+  Building, Pencil, Trash2, Save
 } from "lucide-react";
 import { supabase } from "./lib/Supabase.js";
 
@@ -20,6 +20,16 @@ const nav = [
   ["Reports", BarChart3],
   ["Settings", Settings]
 ];
+
+const emptyProduct = {
+  name: "",
+  sku: "",
+  description: "",
+  cost_price: "",
+  selling_price: "",
+  stock_quantity: "",
+  low_stock_alert: "5"
+};
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -49,6 +59,16 @@ export default function App() {
     baseCurrent: ""
   });
 
+  const [products, setProducts] = useState([]);
+  const [productLoading, setProductLoading] = useState(false);
+  const [productSaving, setProductSaving] = useState(false);
+  const [productError, setProductError] = useState("");
+  const [productMessage, setProductMessage] = useState("");
+  const [showProductForm, setShowProductForm] = useState(false);
+  const [editingProduct, setEditingProduct] = useState(null);
+  const [productForm, setProductForm] = useState(emptyProduct);
+  const [productSearch, setProductSearch] = useState("");
+
   const [stats, setStats] = useState({
     companies: "—",
     customers: "—",
@@ -65,9 +85,7 @@ export default function App() {
 
       if (!mounted) return;
 
-      if (sessionError) {
-        setError(sessionError.message);
-      }
+      if (sessionError) setError(sessionError.message);
 
       setSession(data.session);
       setChecking(false);
@@ -82,6 +100,7 @@ export default function App() {
         if (!next) {
           setProfile(null);
           setCompanies([]);
+          setProducts([]);
         }
       }
     );
@@ -93,14 +112,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (session?.user) {
-      loadDashboard();
-    }
+    if (session?.user) loadDashboard();
   }, [session]);
 
   useEffect(() => {
     if (page === "Companies" && profile?.role === "super_admin") {
       loadCompanies();
+    }
+  }, [page, profile]);
+
+  useEffect(() => {
+    if (page === "Inventory" && profile?.role === "company_admin") {
+      loadProducts();
     }
   }, [page, profile]);
 
@@ -116,14 +139,10 @@ export default function App() {
       .maybeSingle();
 
     if (profileFetchError) {
-      console.error("Profile error:", profileFetchError.message);
       setProfile(null);
       setProfileError(profileFetchError.message);
       return;
     }
-
-    console.log("Logged-in ID:", session.user.id);
-    console.log("Profile:", p);
 
     setProfile(p || null);
 
@@ -205,9 +224,6 @@ export default function App() {
           }
         });
 
-      console.log("REGISTER ERROR:", registerError);
-      console.log("FUNCTION RESPONSE:", result);
-
       if (registerError || result?.error || !result?.success) {
         let message =
           result?.details ||
@@ -218,14 +234,8 @@ export default function App() {
         if (registerError?.context) {
           try {
             const response = await registerError.context.json();
-
-            message =
-              response?.details ||
-              response?.error ||
-              message;
-          } catch {
-            // Keep the existing error message
-          }
+            message = response?.details || response?.error || message;
+          } catch {}
         }
 
         setCompanyError(message);
@@ -242,17 +252,164 @@ export default function App() {
         });
 
         setShowCompanyForm(false);
-
         await loadCompanies();
         await loadDashboard();
       }
     } catch (err) {
-      console.error("COMPANY REGISTRATION ERROR:", err);
-      setCompanyError(
-        err?.message || "Company registration failed."
-      );
+      setCompanyError(err?.message || "Company registration failed.");
     } finally {
       setCompanySaving(false);
+    }
+  }
+
+  async function loadProducts() {
+    if (!profile?.company_id) {
+      setProductError("Company workspace was not found.");
+      return;
+    }
+
+    setProductLoading(true);
+    setProductError("");
+
+    const { data, error: e } = await supabase
+      .from("biz_products")
+      .select("*")
+      .eq("company_id", profile.company_id)
+      .order("created_at", { ascending: false });
+
+    if (e) {
+      setProductError(e.message);
+      setProducts([]);
+    } else {
+      setProducts(data || []);
+    }
+
+    setProductLoading(false);
+  }
+
+  function openNewProductForm() {
+    setEditingProduct(null);
+    setProductForm(emptyProduct);
+    setProductError("");
+    setProductMessage("");
+    setShowProductForm(true);
+  }
+
+  function openEditProductForm(product) {
+    setEditingProduct(product);
+
+    setProductForm({
+      name: product.name || "",
+      sku: product.sku || "",
+      description: product.description || "",
+      cost_price: String(product.cost_price ?? ""),
+      selling_price: String(product.selling_price ?? ""),
+      stock_quantity: String(product.stock_quantity ?? ""),
+      low_stock_alert: String(product.low_stock_alert ?? 5)
+    });
+
+    setProductError("");
+    setProductMessage("");
+    setShowProductForm(true);
+  }
+
+  async function saveProduct(e) {
+    e.preventDefault();
+
+    if (profile?.role !== "company_admin" || !profile?.company_id) {
+      setProductError("Only a company administrator can manage products.");
+      return;
+    }
+
+    if (!productForm.name.trim()) {
+      setProductError("Product name is required.");
+      return;
+    }
+
+    const cost = Number(productForm.cost_price);
+    const selling = Number(productForm.selling_price);
+    const quantity = Number(productForm.stock_quantity);
+    const alertLevel = Number(productForm.low_stock_alert);
+
+    if (
+      productForm.cost_price === "" ||
+      productForm.selling_price === "" ||
+      productForm.stock_quantity === "" ||
+      !Number.isFinite(cost) ||
+      !Number.isFinite(selling) ||
+      !Number.isInteger(quantity) ||
+      !Number.isInteger(alertLevel) ||
+      cost < 0 || selling < 0 || quantity < 0 || alertLevel < 0
+    ) {
+      setProductError("Check prices and quantities. They must be valid non-negative numbers.");
+      return;
+    }
+
+    const productData = {
+      company_id: profile.company_id,
+      name: productForm.name.trim(),
+      sku: productForm.sku.trim() || null,
+      description: productForm.description.trim() || null,
+      cost_price: cost,
+      selling_price: selling,
+      stock_quantity: quantity,
+      low_stock_alert: alertLevel
+    };
+
+    setProductSaving(true);
+    setProductError("");
+    setProductMessage("");
+
+    try {
+      let result;
+
+      if (editingProduct) {
+        result = await supabase
+          .from("biz_products")
+          .update(productData)
+          .eq("id", editingProduct.id)
+          .eq("company_id", profile.company_id);
+      } else {
+        result = await supabase
+          .from("biz_products")
+          .insert(productData);
+      }
+
+      if (result.error) throw result.error;
+
+      setProductMessage(
+        editingProduct ? "Product updated successfully." : "Product added successfully."
+      );
+
+      setShowProductForm(false);
+      setEditingProduct(null);
+      setProductForm(emptyProduct);
+
+      await loadProducts();
+    } catch (err) {
+      setProductError(err?.message || "Could not save product.");
+    } finally {
+      setProductSaving(false);
+    }
+  }
+
+  async function deleteProduct(product) {
+    if (!window.confirm(`Delete "${product.name}"?`)) return;
+
+    setProductError("");
+    setProductMessage("");
+
+    const { error: e } = await supabase
+      .from("biz_products")
+      .delete()
+      .eq("id", product.id)
+      .eq("company_id", profile.company_id);
+
+    if (e) {
+      setProductError(e.message);
+    } else {
+      setProductMessage("Product deleted successfully.");
+      await loadProducts();
     }
   }
 
@@ -280,6 +437,7 @@ export default function App() {
     await supabase.auth.signOut();
     setProfile(null);
     setCompanies([]);
+    setProducts([]);
     setProfileError("");
   }
 
@@ -296,18 +454,9 @@ export default function App() {
       <main className="login-wrap">
         <section className="login-card">
           <div className="brand-mark">D</div>
-
-          <p className="eyebrow">
-            BUSINESS MANAGEMENT PLATFORM
-          </p>
-
-          <h1>
-            Welcome to <span>DALXE</span>
-          </h1>
-
-          <p className="muted">
-            Sign in to manage your business workspace.
-          </p>
+          <p className="eyebrow">BUSINESS MANAGEMENT PLATFORM</p>
+          <h1>Welcome to <span>DALXE</span></h1>
+          <p className="muted">Sign in to manage your business workspace.</p>
 
           <form onSubmit={signIn}>
             <label>Email address</label>
@@ -353,28 +502,27 @@ export default function App() {
     ["Sales", stats.sales, ShoppingCart, "Sales records"]
   ];
 
+  const filteredProducts = products.filter(product =>
+    `${product.name || ""} ${product.sku || ""}`
+      .toLowerCase()
+      .includes(productSearch.toLowerCase())
+  );
+
   return (
     <div className="app-shell">
       {mobileOpen && (
-        <div
-          className="scrim"
-          onClick={() => setMobileOpen(false)}
-        />
+        <div className="scrim" onClick={() => setMobileOpen(false)} />
       )}
 
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
         <div className="brand">
           <div className="brand-mark small">D</div>
-
           <div>
             <b>DALXE</b>
             <small>CREATIVE</small>
           </div>
 
-          <button
-            className="close-menu"
-            onClick={() => setMobileOpen(false)}
-          >
+          <button className="close-menu" onClick={() => setMobileOpen(false)}>
             <X />
           </button>
         </div>
@@ -391,6 +539,8 @@ export default function App() {
                 setMobileOpen(false);
                 setCompanyMessage("");
                 setCompanyError("");
+                setProductMessage("");
+                setProductError("");
               }}
             >
               <Icon size={18} />
@@ -414,10 +564,7 @@ export default function App() {
 
       <main className="main">
         <header className="topbar">
-          <button
-            className="menu-button"
-            onClick={() => setMobileOpen(true)}
-          >
+          <button className="menu-button" onClick={() => setMobileOpen(true)}>
             <Menu />
           </button>
 
@@ -445,11 +592,7 @@ export default function App() {
           <div className="welcome-row">
             <div>
               <p className="eyebrow">OVERVIEW</p>
-
-              <h1>
-                {page === "Dashboard" ? "Business dashboard" : page}
-              </h1>
-
+              <h1>{page === "Dashboard" ? "Business dashboard" : page}</h1>
               <p className="muted">
                 Manage your operations from one simple workspace.
               </p>
@@ -467,7 +610,6 @@ export default function App() {
                 <div>
                   <p>YOUR BUSINESS, ORGANIZED</p>
                   <h2>Everything in one place.</h2>
-
                   <span>
                     Track companies, customers, stock and sales
                     with DALXE CREATIVE.
@@ -484,12 +626,8 @@ export default function App() {
                   <article className="stat-card" key={name}>
                     <div className="stat-top">
                       <span>{name}</span>
-
-                      <div className="stat-icon">
-                        <Icon size={19} />
-                      </div>
+                      <div className="stat-icon"><Icon size={19} /></div>
                     </div>
-
                     <strong>{value}</strong>
                     <small>{desc}</small>
                   </article>
@@ -500,15 +638,11 @@ export default function App() {
                 <div className="panel-head">
                   <div>
                     <h3>Welcome back</h3>
-
                     <p className="muted">
                       Your DALXE CREATIVE account is connected.
                     </p>
                   </div>
-
-                  <span className="status">
-                    <i /> Connected
-                  </span>
+                  <span className="status"><i /> Connected</span>
                 </div>
 
                 {profileError && (
@@ -518,25 +652,16 @@ export default function App() {
                 )}
 
                 <div className="profile-line">
-                  <div className="profile-icon">
-                    <Wallet />
-                  </div>
-
+                  <div className="profile-icon"><Wallet /></div>
                   <div>
-                    <b>
-                      {profile?.full_name || session.user.email || "DALXE"}
-                    </b>
-
+                    <b>{profile?.full_name || session.user.email || "DALXE"}</b>
                     <small>
                       {profile?.role || "Account"}
                       {profile?.company_id
                         ? " · Company workspace"
                         : " · Platform workspace"}
                     </small>
-
-                    <small>
-                      User ID: {session.user.id}
-                    </small>
+                    <small>User ID: {session.user.id}</small>
                   </div>
                 </div>
               </section>
@@ -546,7 +671,6 @@ export default function App() {
               <div className="panel-head">
                 <div>
                   <h3>Company Management</h3>
-
                   <p className="muted">
                     Register and manage business workspaces.
                   </p>
@@ -561,79 +685,54 @@ export default function App() {
                       setCompanyMessage("");
                     }}
                   >
-                    <Plus size={17} />
-                    Add Company
+                    <Plus size={17} /> Add Company
                   </button>
                 )}
               </div>
 
               {profileError && (
-                <div className="error">
-                  Profile error: {profileError}
-                </div>
+                <div className="error">Profile error: {profileError}</div>
               )}
 
               {profile?.role !== "super_admin" ? (
                 <div className="error">
                   Only Super Admin can manage companies.
-                  <br />
-                  Current role: {profile?.role || "Profile not loaded"}
-                  <br />
-                  Logged-in ID: {session.user.id}
                 </div>
               ) : (
                 <>
-                  {companyMessage && (
-                    <div className="status">{companyMessage}</div>
-                  )}
-
-                  {companyError && (
-                    <div className="error">{companyError}</div>
-                  )}
+                  {companyMessage && <div className="status">{companyMessage}</div>}
+                  {companyError && <div className="error">{companyError}</div>}
 
                   {showCompanyForm && (
                     <form className="company-form" onSubmit={addCompany}>
                       <h3>Register New Company</h3>
-
                       <p className="muted">
                         Create the company's login account and workspace.
                       </p>
 
                       <label>Company Name *</label>
-
                       <input
                         value={companyForm.name}
-                        onChange={e => setCompanyForm({
-                          ...companyForm,
-                          name: e.target.value
-                        })}
+                        onChange={e => setCompanyForm({...companyForm, name: e.target.value})}
                         placeholder="Enter company name"
                         required
                       />
 
                       <label>Company Gmail *</label>
-
                       <input
                         type="email"
                         value={companyForm.email}
-                        onChange={e => setCompanyForm({
-                          ...companyForm,
-                          email: e.target.value
-                        })}
+                        onChange={e => setCompanyForm({...companyForm, email: e.target.value})}
                         placeholder="company@gmail.com"
                         autoComplete="off"
                         required
                       />
 
                       <label>Company Login Password *</label>
-
                       <input
                         type="password"
                         value={companyForm.password}
-                        onChange={e => setCompanyForm({
-                          ...companyForm,
-                          password: e.target.value
-                        })}
+                        onChange={e => setCompanyForm({...companyForm, password: e.target.value})}
                         placeholder="Minimum 8 characters"
                         autoComplete="new-password"
                         minLength={8}
@@ -641,49 +740,30 @@ export default function App() {
                       />
 
                       <label>Phone Number</label>
-
                       <input
                         value={companyForm.phone}
-                        onChange={e => setCompanyForm({
-                          ...companyForm,
-                          phone: e.target.value
-                        })}
+                        onChange={e => setCompanyForm({...companyForm, phone: e.target.value})}
                         placeholder="Enter phone number"
                       />
 
                       <label>Address</label>
-
                       <input
                         value={companyForm.address}
-                        onChange={e => setCompanyForm({
-                          ...companyForm,
-                          address: e.target.value
-                        })}
+                        onChange={e => setCompanyForm({...companyForm, address: e.target.value})}
                         placeholder="Enter company address"
                       />
 
                       <label>Base Currency</label>
-
                       <input
                         value={companyForm.baseCurrent}
-                        onChange={e => setCompanyForm({
-                          ...companyForm,
-                          baseCurrent: e.target.value
-                        })}
+                        onChange={e => setCompanyForm({...companyForm, baseCurrent: e.target.value})}
                         placeholder="Example: USD"
                       />
 
                       <div className="form-actions">
-                        <button
-                          type="submit"
-                          className="primary"
-                          disabled={companySaving}
-                        >
-                          {companySaving
-                            ? "Creating account..."
-                            : "Register Company"}
+                        <button type="submit" className="primary" disabled={companySaving}>
+                          {companySaving ? "Creating account..." : "Register Company"}
                         </button>
-
                         <button
                           type="button"
                           className="outline"
@@ -698,44 +778,204 @@ export default function App() {
                   <div className="companies-list">
                     <div className="panel-head">
                       <h3>Registered Companies</h3>
-
-                      <button
-                        className="outline"
-                        onClick={loadCompanies}
-                        disabled={companyLoading}
-                      >
-                        <RefreshCw size={15} />
-                        Refresh
+                      <button className="outline" onClick={loadCompanies} disabled={companyLoading}>
+                        <RefreshCw size={15} /> Refresh
                       </button>
                     </div>
 
                     {companyLoading ? (
                       <p className="muted">Loading companies...</p>
                     ) : companies.length === 0 ? (
-                      <p className="muted">
-                        No companies registered yet.
-                      </p>
+                      <p className="muted">No companies registered yet.</p>
                     ) : (
                       companies.map(company => (
                         <article className="profile-line" key={company.id}>
-                          <div className="profile-icon">
-                            <Building />
-                          </div>
-
+                          <div className="profile-icon"><Building /></div>
                           <div>
                             <b>{company.name}</b>
-
                             <small>
-                              {company.email || "No email"}
-                              {" · "}
-                              {company.phone || "No phone"}
+                              {company.email || "No email"} · {company.phone || "No phone"}
                             </small>
-
                             <small>
-                              {company.adress || "No address"}
-                              {" · "}
-                              {company.base_currency || "No currency"}
+                              {company.adress || "No address"} · {company.base_currency || "No currency"}
                             </small>
+                          </div>
+                        </article>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          ) : page === "Inventory" ? (
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <h3>Inventory Management</h3>
+                  <p className="muted">
+                    Add, update and manage your company's products and stock.
+                  </p>
+                </div>
+
+                {profile?.role === "company_admin" && (
+                  <button className="primary" onClick={openNewProductForm}>
+                    <Plus size={17} /> Add Product
+                  </button>
+                )}
+              </div>
+
+              {profile?.role !== "company_admin" ? (
+                <div className="error">
+                  Inventory is managed from a company administrator account.
+                </div>
+              ) : (
+                <>
+                  {productMessage && <div className="status">{productMessage}</div>}
+                  {productError && <div className="error">{productError}</div>}
+
+                  {showProductForm && (
+                    <form className="company-form" onSubmit={saveProduct}>
+                      <h3>{editingProduct ? "Edit Product" : "Add New Product"}</h3>
+
+                      <label>Product Name *</label>
+                      <input
+                        value={productForm.name}
+                        onChange={e => setProductForm({...productForm, name: e.target.value})}
+                        placeholder="Example: Shirt"
+                        required
+                      />
+
+                      <label>Product Number / SKU</label>
+                      <input
+                        value={productForm.sku}
+                        onChange={e => setProductForm({...productForm, sku: e.target.value})}
+                        placeholder="Optional product code"
+                      />
+
+                      <label>Description</label>
+                      <input
+                        value={productForm.description}
+                        onChange={e => setProductForm({...productForm, description: e.target.value})}
+                        placeholder="Product details"
+                      />
+
+                      <label>Purchase Price *</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={productForm.cost_price}
+                        onChange={e => setProductForm({...productForm, cost_price: e.target.value})}
+                        placeholder="0.00"
+                        required
+                      />
+
+                      <label>Selling Price *</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={productForm.selling_price}
+                        onChange={e => setProductForm({...productForm, selling_price: e.target.value})}
+                        placeholder="0.00"
+                        required
+                      />
+
+                      <label>Quantity in Stock *</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={productForm.stock_quantity}
+                        onChange={e => setProductForm({...productForm, stock_quantity: e.target.value})}
+                        placeholder="0"
+                        required
+                      />
+
+                      <label>Low Stock Alert</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={productForm.low_stock_alert}
+                        onChange={e => setProductForm({...productForm, low_stock_alert: e.target.value})}
+                        placeholder="5"
+                      />
+
+                      <div className="form-actions">
+                        <button className="primary" type="submit" disabled={productSaving}>
+                          <Save size={16} />
+                          {productSaving ? "Saving..." : editingProduct ? "Update Product" : "Save Product"}
+                        </button>
+
+                        <button
+                          className="outline"
+                          type="button"
+                          onClick={() => {
+                            setShowProductForm(false);
+                            setEditingProduct(null);
+                            setProductForm(emptyProduct);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div className="companies-list">
+                    <div className="panel-head">
+                      <h3>Products ({products.length})</h3>
+                      <button className="outline" onClick={loadProducts} disabled={productLoading}>
+                        <RefreshCw size={15} /> Refresh
+                      </button>
+                    </div>
+
+                    <input
+                      value={productSearch}
+                      onChange={e => setProductSearch(e.target.value)}
+                      placeholder="Search product name or code..."
+                    />
+
+                    {productLoading ? (
+                      <p className="muted">Loading products...</p>
+                    ) : filteredProducts.length === 0 ? (
+                      <p className="muted">No products found. Add your first product.</p>
+                    ) : (
+                      filteredProducts.map(product => (
+                        <article className="profile-line" key={product.id}>
+                          <div className="profile-icon"><Package /></div>
+                          <div style={{flex: 1, minWidth: 0}}>
+                            <b>{product.name}</b>
+                            <small>
+                              Code: {product.sku || "—"} · Stock: {product.stock_quantity}
+                            </small>
+                            <small>
+                              Purchase: {Number(product.cost_price).toLocaleString()} ·
+                              Selling: {Number(product.selling_price).toLocaleString()}
+                            </small>
+                            <small>
+                              {product.stock_quantity <= product.low_stock_alert
+                                ? "Low stock warning"
+                                : "Stock available"}
+                            </small>
+                          </div>
+
+                          <div style={{display: "flex", gap: 8}}>
+                            <button
+                              className="outline"
+                              title="Edit product"
+                              onClick={() => openEditProductForm(product)}
+                            >
+                              <Pencil size={16} />
+                            </button>
+                            <button
+                              className="outline"
+                              title="Delete product"
+                              onClick={() => deleteProduct(product)}
+                            >
+                              <Trash2 size={16} />
+                            </button>
                           </div>
                         </article>
                       ))
@@ -746,22 +986,12 @@ export default function App() {
             </section>
           ) : (
             <section className="panel empty-panel">
-              <div className="empty-icon">
-                <Settings size={26} />
-              </div>
-
+              <div className="empty-icon"><Settings size={26} /></div>
               <h3>{page} module</h3>
-
               <p className="muted">
-                This module is prepared in the navigation.
-                Its full data-entry workflow will be connected
-                in the next development stage.
+                This module will be connected in the next development stage.
               </p>
-
-              <button
-                className="primary"
-                onClick={() => setPage("Dashboard")}
-              >
+              <button className="primary" onClick={() => setPage("Dashboard")}>
                 Back to dashboard
               </button>
             </section>
