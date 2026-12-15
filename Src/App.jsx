@@ -22,20 +22,13 @@ const nav = [
 ];
 
 const emptyProduct = {
-  name: "",
-  sku: "",
-  description: "",
-  cost_price: "",
-  selling_price: "",
-  stock_quantity: "",
-  low_stock_alert: "5"
+  name: "", sku: "", description: "",
+  cost_price: "", selling_price: "",
+  stock_quantity: "", low_stock_alert: "5"
 };
 
-const emptyCustomer = {
-  name: "",
-  phone: "",
-  address: ""
-};
+const emptyCustomer = { name: "", phone: "", address: "" };
+const emptySupplier = { name: "", phone: "", address: "" };
 
 export default function App() {
   const [session, setSession] = useState(null);
@@ -55,14 +48,9 @@ export default function App() {
   const [companyError, setCompanyError] = useState("");
   const [companyMessage, setCompanyMessage] = useState("");
   const [showCompanyForm, setShowCompanyForm] = useState(false);
-
   const [companyForm, setCompanyForm] = useState({
-    name: "",
-    email: "",
-    phone: "",
-    password: "",
-    address: "",
-    baseCurrent: ""
+    name: "", email: "", phone: "", password: "",
+    address: "", baseCurrent: ""
   });
 
   const [products, setProducts] = useState([]);
@@ -85,11 +73,19 @@ export default function App() {
   const [customerForm, setCustomerForm] = useState(emptyCustomer);
   const [customerSearch, setCustomerSearch] = useState("");
 
+  // SUPPLIERS
+  const [suppliers, setSuppliers] = useState([]);
+  const [supplierLoading, setSupplierLoading] = useState(false);
+  const [supplierSaving, setSupplierSaving] = useState(false);
+  const [supplierError, setSupplierError] = useState("");
+  const [supplierMessage, setSupplierMessage] = useState("");
+  const [showSupplierForm, setShowSupplierForm] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState(null);
+  const [supplierForm, setSupplierForm] = useState(emptySupplier);
+  const [supplierSearch, setSupplierSearch] = useState("");
+
   const [stats, setStats] = useState({
-    companies: "—",
-    customers: "—",
-    products: "—",
-    sales: "—"
+    companies: "—", customers: "—", products: "—", sales: "—"
   });
 
   useEffect(() => {
@@ -100,9 +96,7 @@ export default function App() {
         await supabase.auth.getSession();
 
       if (!mounted) return;
-
       if (sessionError) setError(sessionError.message);
-
       setSession(data.session);
       setChecking(false);
     }
@@ -112,12 +106,12 @@ export default function App() {
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, next) => {
         setSession(next);
-
         if (!next) {
           setProfile(null);
           setCompanies([]);
           setProducts([]);
           setCustomers([]);
+          setSuppliers([]);
         }
       }
     );
@@ -133,21 +127,10 @@ export default function App() {
   }, [session]);
 
   useEffect(() => {
-    if (page === "Companies" && profile?.role === "super_admin") {
-      loadCompanies();
-    }
-  }, [page, profile]);
-
-  useEffect(() => {
-    if (page === "Inventory" && profile?.role === "company_admin") {
-      loadProducts();
-    }
-  }, [page, profile]);
-
-  useEffect(() => {
-    if (page === "Customers" && profile?.role === "company_admin") {
-      loadCustomers();
-    }
+    if (page === "Companies" && profile?.role === "super_admin") loadCompanies();
+    if (page === "Inventory" && profile?.role === "company_admin") loadProducts();
+    if (page === "Customers" && profile?.role === "company_admin") loadCustomers();
+    if (page === "Suppliers" && profile?.role === "company_admin") loadSuppliers();
   }, [page, profile]);
 
   async function loadDashboard() {
@@ -170,13 +153,11 @@ export default function App() {
     setProfile(p || null);
 
     const tables = ["companies", "customers", "products", "sales"];
-
     const values = await Promise.all(
-      tables.map(async (table) => {
+      tables.map(async table => {
         const { count, error: e } = await supabase
           .from(table)
           .select("*", { count: "exact", head: true });
-
         return e ? "—" : (count ?? 0).toLocaleString();
       })
     );
@@ -201,9 +182,7 @@ export default function App() {
     if (e) {
       setCompanyError(e.message);
       setCompanies([]);
-    } else {
-      setCompanies(data || []);
-    }
+    } else setCompanies(data || []);
 
     setCompanyLoading(false);
   }
@@ -216,11 +195,7 @@ export default function App() {
       return;
     }
 
-    if (
-      !companyForm.name.trim() ||
-      !companyForm.email.trim() ||
-      !companyForm.password
-    ) {
+    if (!companyForm.name.trim() || !companyForm.email.trim() || !companyForm.password) {
       setCompanyError("Company name, Gmail and password are required.");
       return;
     }
@@ -248,11 +223,8 @@ export default function App() {
         });
 
       if (registerError || result?.error || !result?.success) {
-        let message =
-          result?.details ||
-          result?.error ||
-          registerError?.message ||
-          "Company registration failed.";
+        let message = result?.details || result?.error ||
+          registerError?.message || "Company registration failed.";
 
         if (registerError?.context) {
           try {
@@ -260,20 +232,13 @@ export default function App() {
             message = response?.details || response?.error || message;
           } catch {}
         }
-
         setCompanyError(message);
       } else {
         setCompanyMessage("Company registered successfully.");
-
         setCompanyForm({
-          name: "",
-          email: "",
-          phone: "",
-          password: "",
-          address: "",
-          baseCurrent: ""
+          name: "", email: "", phone: "", password: "",
+          address: "", baseCurrent: ""
         });
-
         setShowCompanyForm(false);
         await loadCompanies();
         await loadDashboard();
@@ -285,6 +250,7 @@ export default function App() {
     }
   }
 
+  // INVENTORY
   async function loadProducts() {
     if (!profile?.company_id) {
       setProductError("Company workspace was not found.");
@@ -303,9 +269,7 @@ export default function App() {
     if (e) {
       setProductError(e.message);
       setProducts([]);
-    } else {
-      setProducts(data || []);
-    }
+    } else setProducts(data || []);
 
     setProductLoading(false);
   }
@@ -320,7 +284,6 @@ export default function App() {
 
   function openEditProductForm(product) {
     setEditingProduct(product);
-
     setProductForm({
       name: product.name || "",
       sku: product.sku || "",
@@ -330,7 +293,6 @@ export default function App() {
       stock_quantity: String(product.stock_quantity ?? ""),
       low_stock_alert: String(product.low_stock_alert ?? 5)
     });
-
     setProductError("");
     setProductMessage("");
     setShowProductForm(true);
@@ -355,13 +317,10 @@ export default function App() {
     const alertLevel = Number(productForm.low_stock_alert);
 
     if (
-      productForm.cost_price === "" ||
-      productForm.selling_price === "" ||
+      productForm.cost_price === "" || productForm.selling_price === "" ||
       productForm.stock_quantity === "" ||
-      !Number.isFinite(cost) ||
-      !Number.isFinite(selling) ||
-      !Number.isInteger(quantity) ||
-      !Number.isInteger(alertLevel) ||
+      !Number.isFinite(cost) || !Number.isFinite(selling) ||
+      !Number.isInteger(quantity) || !Number.isInteger(alertLevel) ||
       cost < 0 || selling < 0 || quantity < 0 || alertLevel < 0
     ) {
       setProductError("Check prices and quantities. They must be valid non-negative numbers.");
@@ -387,29 +346,22 @@ export default function App() {
       let result;
 
       if (editingProduct) {
-        result = await supabase
-          .from("biz_products")
+        result = await supabase.from("biz_products")
           .update(productData)
           .eq("id", editingProduct.id)
           .eq("company_id", profile.company_id);
       } else {
-        result = await supabase
-          .from("biz_products")
-          .insert(productData);
+        result = await supabase.from("biz_products").insert(productData);
       }
 
       if (result.error) throw result.error;
 
-      setProductMessage(
-        editingProduct
-          ? "Product updated successfully."
-          : "Product added successfully."
-      );
-
+      setProductMessage(editingProduct
+        ? "Product updated successfully."
+        : "Product added successfully.");
       setShowProductForm(false);
       setEditingProduct(null);
       setProductForm(emptyProduct);
-
       await loadProducts();
     } catch (err) {
       setProductError(err?.message || "Could not save product.");
@@ -421,23 +373,19 @@ export default function App() {
   async function deleteProduct(product) {
     if (!window.confirm(`Delete "${product.name}"?`)) return;
 
-    setProductError("");
-    setProductMessage("");
-
-    const { error: e } = await supabase
-      .from("biz_products")
+    const { error: e } = await supabase.from("biz_products")
       .delete()
       .eq("id", product.id)
       .eq("company_id", profile.company_id);
 
-    if (e) {
-      setProductError(e.message);
-    } else {
+    if (e) setProductError(e.message);
+    else {
       setProductMessage("Product deleted successfully.");
       await loadProducts();
     }
   }
 
+  // CUSTOMERS
   async function loadCustomers() {
     if (!profile?.company_id) {
       setCustomerError("Company workspace was not found.");
@@ -447,8 +395,7 @@ export default function App() {
     setCustomerLoading(true);
     setCustomerError("");
 
-    const { data, error: e } = await supabase
-      .from("biz_customers")
+    const { data, error: e } = await supabase.from("biz_customers")
       .select("*")
       .eq("company_id", profile.company_id)
       .order("created_at", { ascending: false });
@@ -456,9 +403,7 @@ export default function App() {
     if (e) {
       setCustomerError(e.message);
       setCustomers([]);
-    } else {
-      setCustomers(data || []);
-    }
+    } else setCustomers(data || []);
 
     setCustomerLoading(false);
   }
@@ -473,13 +418,11 @@ export default function App() {
 
   function editCustomer(customer) {
     setEditingCustomer(customer);
-
     setCustomerForm({
       name: customer.name || "",
       phone: customer.phone || "",
       address: customer.address || ""
     });
-
     setCustomerError("");
     setCustomerMessage("");
     setShowCustomerForm(true);
@@ -513,29 +456,22 @@ export default function App() {
       let result;
 
       if (editingCustomer) {
-        result = await supabase
-          .from("biz_customers")
+        result = await supabase.from("biz_customers")
           .update(customerData)
           .eq("id", editingCustomer.id)
           .eq("company_id", profile.company_id);
       } else {
-        result = await supabase
-          .from("biz_customers")
-          .insert(customerData);
+        result = await supabase.from("biz_customers").insert(customerData);
       }
 
       if (result.error) throw result.error;
 
-      setCustomerMessage(
-        editingCustomer
-          ? "Customer updated successfully."
-          : "Customer added successfully."
-      );
-
+      setCustomerMessage(editingCustomer
+        ? "Customer updated successfully."
+        : "Customer added successfully.");
       setCustomerForm(emptyCustomer);
       setEditingCustomer(null);
       setShowCustomerForm(false);
-
       await loadCustomers();
     } catch (err) {
       setCustomerError(err?.message || "Could not save customer.");
@@ -547,20 +483,129 @@ export default function App() {
   async function deleteCustomer(customer) {
     if (!window.confirm(`Delete "${customer.name}"?`)) return;
 
-    setCustomerError("");
-    setCustomerMessage("");
-
-    const { error: e } = await supabase
-      .from("biz_customers")
+    const { error: e } = await supabase.from("biz_customers")
       .delete()
       .eq("id", customer.id)
       .eq("company_id", profile.company_id);
 
-    if (e) {
-      setCustomerError(e.message);
-    } else {
+    if (e) setCustomerError(e.message);
+    else {
       setCustomerMessage("Customer deleted successfully.");
       await loadCustomers();
+    }
+  }
+
+  // SUPPLIERS
+  async function loadSuppliers() {
+    if (!profile?.company_id) {
+      setSupplierError("Company workspace was not found.");
+      return;
+    }
+
+    setSupplierLoading(true);
+    setSupplierError("");
+
+    const { data, error: e } = await supabase.from("biz_suppliers")
+      .select("*")
+      .eq("company_id", profile.company_id)
+      .order("created_at", { ascending: false });
+
+    if (e) {
+      setSupplierError(e.message);
+      setSuppliers([]);
+    } else setSuppliers(data || []);
+
+    setSupplierLoading(false);
+  }
+
+  function openNewSupplierForm() {
+    setEditingSupplier(null);
+    setSupplierForm(emptySupplier);
+    setSupplierError("");
+    setSupplierMessage("");
+    setShowSupplierForm(true);
+  }
+
+  function editSupplier(supplier) {
+    setEditingSupplier(supplier);
+    setSupplierForm({
+      name: supplier.name || "",
+      phone: supplier.phone || "",
+      address: supplier.address || ""
+    });
+    setSupplierError("");
+    setSupplierMessage("");
+    setShowSupplierForm(true);
+  }
+
+  async function saveSupplier(e) {
+    e.preventDefault();
+
+    if (profile?.role !== "company_admin" || !profile?.company_id) {
+      setSupplierError("Only a company administrator can manage suppliers.");
+      return;
+    }
+
+    if (!supplierForm.name.trim()) {
+      setSupplierError("Supplier name is required.");
+      return;
+    }
+
+    const supplierData = {
+      company_id: profile.company_id,
+      name: supplierForm.name.trim(),
+      phone: supplierForm.phone.trim() || null,
+      address: supplierForm.address.trim() || null
+    };
+
+    setSupplierSaving(true);
+    setSupplierError("");
+    setSupplierMessage("");
+
+    try {
+      let result;
+
+      if (editingSupplier) {
+        result = await supabase.from("biz_suppliers")
+          .update(supplierData)
+          .eq("id", editingSupplier.id)
+          .eq("company_id", profile.company_id);
+      } else {
+        result = await supabase.from("biz_suppliers").insert(supplierData);
+      }
+
+      if (result.error) throw result.error;
+
+      setSupplierMessage(editingSupplier
+        ? "Supplier updated successfully."
+        : "Supplier added successfully.");
+
+      setSupplierForm(emptySupplier);
+      setEditingSupplier(null);
+      setShowSupplierForm(false);
+      await loadSuppliers();
+    } catch (err) {
+      setSupplierError(err?.message || "Could not save supplier.");
+    } finally {
+      setSupplierSaving(false);
+    }
+  }
+
+  async function deleteSupplier(supplier) {
+    if (!window.confirm(`Delete "${supplier.name}"?`)) return;
+
+    setSupplierError("");
+    setSupplierMessage("");
+
+    const { error: e } = await supabase.from("biz_suppliers")
+      .delete()
+      .eq("id", supplier.id)
+      .eq("company_id", profile.company_id);
+
+    if (e) setSupplierError(e.message);
+    else {
+      setSupplierMessage("Supplier deleted successfully.");
+      await loadSuppliers();
     }
   }
 
@@ -575,7 +620,6 @@ export default function App() {
           email: email.trim(),
           password
         });
-
       if (signInError) throw signInError;
     } catch (err) {
       setError(err.message || "Email or password is incorrect");
@@ -590,15 +634,12 @@ export default function App() {
     setCompanies([]);
     setProducts([]);
     setCustomers([]);
+    setSuppliers([]);
     setProfileError("");
   }
 
   if (checking) {
-    return (
-      <div className="loading">
-        DALXE CREATIVE <span>Loading...</span>
-      </div>
-    );
+    return <div className="loading">DALXE CREATIVE <span>Loading...</span></div>;
   }
 
   if (!session) {
@@ -612,35 +653,24 @@ export default function App() {
 
           <form onSubmit={signIn}>
             <label>Email address</label>
-            <input
-              type="email"
-              value={email}
+            <input type="email" value={email}
               onChange={e => setEmail(e.target.value)}
-              placeholder="Enter your Gmail"
-              autoComplete="email"
-              required
-            />
+              placeholder="Enter your Gmail" autoComplete="email" required />
 
             <label>Password</label>
-            <input
-              type="password"
-              value={password}
+            <input type="password" value={password}
               onChange={e => setPassword(e.target.value)}
               placeholder="Enter your password"
-              autoComplete="current-password"
-              required
-            />
+              autoComplete="current-password" required />
 
             {error && <div className="error">{error}</div>}
-
             <button className="primary full" disabled={busy}>
               {busy ? "Signing in..." : "Sign in"}
             </button>
           </form>
 
           <p className="login-foot">
-            <ShieldCheck size={15} />
-            Secure access powered by Supabase
+            <ShieldCheck size={15} /> Secure access powered by Supabase
           </p>
         </section>
       </main>
@@ -656,94 +686,65 @@ export default function App() {
 
   const filteredProducts = products.filter(product =>
     `${product.name || ""} ${product.sku || ""}`
-      .toLowerCase()
-      .includes(productSearch.toLowerCase())
+      .toLowerCase().includes(productSearch.toLowerCase())
   );
 
   const filteredCustomers = customers.filter(customer =>
     `${customer.name || ""} ${customer.phone || ""}`
-      .toLowerCase()
-      .includes(customerSearch.toLowerCase())
+      .toLowerCase().includes(customerSearch.toLowerCase())
+  );
+
+  const filteredSuppliers = suppliers.filter(supplier =>
+    `${supplier.name || ""} ${supplier.phone || ""}`
+      .toLowerCase().includes(supplierSearch.toLowerCase())
   );
 
   return (
     <div className="app-shell">
-      {mobileOpen && (
-        <div className="scrim" onClick={() => setMobileOpen(false)} />
-      )}
+      {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
 
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
         <div className="brand">
           <div className="brand-mark small">D</div>
-          <div>
-            <b>DALXE</b>
-            <small>CREATIVE</small>
-          </div>
-
-          <button className="close-menu" onClick={() => setMobileOpen(false)}>
-            <X />
-          </button>
+          <div><b>DALXE</b><small>CREATIVE</small></div>
+          <button className="close-menu" onClick={() => setMobileOpen(false)}><X /></button>
         </div>
 
         <div className="workspace-label">WORKSPACE</div>
-
         <nav>
           {nav.map(([label, Icon]) => (
-            <button
-              key={label}
+            <button key={label}
               className={page === label ? "nav-item active" : "nav-item"}
               onClick={() => {
                 setPage(label);
                 setMobileOpen(false);
-                setCompanyMessage("");
-                setCompanyError("");
-                setProductMessage("");
-                setProductError("");
-                setCustomerMessage("");
-                setCustomerError("");
-              }}
-            >
-              <Icon size={18} />
-              <span>{label}</span>
+                setCompanyMessage(""); setCompanyError("");
+                setProductMessage(""); setProductError("");
+                setCustomerMessage(""); setCustomerError("");
+                setSupplierMessage(""); setSupplierError("");
+              }}>
+              <Icon size={18} /><span>{label}</span>
             </button>
           ))}
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="secure">
-            <ShieldCheck size={17} />
-            <span>Protected workspace</span>
-          </div>
-
+          <div className="secure"><ShieldCheck size={17} /><span>Protected workspace</span></div>
           <button className="nav-item logout" onClick={signOut}>
-            <LogOut size={18} />
-            Sign out
+            <LogOut size={18} /> Sign out
           </button>
         </div>
       </aside>
 
       <main className="main">
         <header className="topbar">
-          <button className="menu-button" onClick={() => setMobileOpen(true)}>
-            <Menu />
-          </button>
-
-          <div className="crumb">
-            DALXE CREATIVE <span>/</span> {page}
-          </div>
-
+          <button className="menu-button" onClick={() => setMobileOpen(true)}><Menu /></button>
+          <div className="crumb">DALXE CREATIVE <span>/</span> {page}</div>
           <div className="top-actions">
-            <button className="icon-btn" aria-label="Search">
-              <Search size={18} />
-            </button>
-
-            <button className="icon-btn" aria-label="Notifications">
-              <Bell size={18} />
-            </button>
-
+            <button className="icon-btn" aria-label="Search"><Search size={18} /></button>
+            <button className="icon-btn" aria-label="Notifications"><Bell size={18} /></button>
             <div className="avatar">
-              {(profile?.full_name || session.user.email || "D")
-                .charAt(0).toUpperCase()}
+              {(profile?.full_name || session.user.email || "D").charAt(0).toUpperCase()}
             </div>
           </div>
         </header>
@@ -753,14 +754,10 @@ export default function App() {
             <div>
               <p className="eyebrow">OVERVIEW</p>
               <h1>{page === "Dashboard" ? "Business dashboard" : page}</h1>
-              <p className="muted">
-                Manage your operations from one simple workspace.
-              </p>
+              <p className="muted">Manage your operations from one simple workspace.</p>
             </div>
-
             <button className="outline" onClick={loadDashboard}>
-              <RefreshCw size={16} />
-              Refresh
+              <RefreshCw size={16} /> Refresh
             </button>
           </div>
 
@@ -770,15 +767,9 @@ export default function App() {
                 <div>
                   <p>YOUR BUSINESS, ORGANIZED</p>
                   <h2>Everything in one place.</h2>
-                  <span>
-                    Track companies, customers, stock and sales
-                    with DALXE CREATIVE.
-                  </span>
+                  <span>Track companies, customers, stock and sales with DALXE CREATIVE.</span>
                 </div>
-
-                <div className="banner-icon">
-                  <CircleDollarSign size={48} />
-                </div>
+                <div className="banner-icon"><CircleDollarSign size={48} /></div>
               </div>
 
               <div className="stats-grid">
@@ -796,31 +787,19 @@ export default function App() {
 
               <section className="panel">
                 <div className="panel-head">
-                  <div>
-                    <h3>Welcome back</h3>
-                    <p className="muted">
-                      Your DALXE CREATIVE account is connected.
-                    </p>
+                  <div><h3>Welcome back</h3>
+                    <p className="muted">Your DALXE CREATIVE account is connected.</p>
                   </div>
                   <span className="status"><i /> Connected</span>
                 </div>
 
-                {profileError && (
-                  <div className="error">
-                    Profile could not be loaded: {profileError}
-                  </div>
-                )}
+                {profileError && <div className="error">Profile could not be loaded: {profileError}</div>}
 
                 <div className="profile-line">
                   <div className="profile-icon"><Wallet /></div>
                   <div>
                     <b>{profile?.full_name || session.user.email || "DALXE"}</b>
-                    <small>
-                      {profile?.role || "Account"}
-                      {profile?.company_id
-                        ? " · Company workspace"
-                        : " · Platform workspace"}
-                    </small>
+                    <small>{profile?.role || "Account"}{profile?.company_id ? " · Company workspace" : " · Platform workspace"}</small>
                     <small>User ID: {session.user.id}</small>
                   </div>
                 </div>
@@ -829,35 +808,19 @@ export default function App() {
           ) : page === "Companies" ? (
             <section className="panel">
               <div className="panel-head">
-                <div>
-                  <h3>Company Management</h3>
-                  <p className="muted">
-                    Register and manage business workspaces.
-                  </p>
+                <div><h3>Company Management</h3>
+                  <p className="muted">Register and manage business workspaces.</p>
                 </div>
-
                 {profile?.role === "super_admin" && (
-                  <button
-                    className="primary"
-                    onClick={() => {
-                      setShowCompanyForm(!showCompanyForm);
-                      setCompanyError("");
-                      setCompanyMessage("");
-                    }}
-                  >
-                    <Plus size={17} /> Add Company
-                  </button>
+                  <button className="primary" onClick={() => {
+                    setShowCompanyForm(!showCompanyForm);
+                    setCompanyError(""); setCompanyMessage("");
+                  }}><Plus size={17} /> Add Company</button>
                 )}
               </div>
 
-              {profileError && (
-                <div className="error">Profile error: {profileError}</div>
-              )}
-
               {profile?.role !== "super_admin" ? (
-                <div className="error">
-                  Only Super Admin can manage companies.
-                </div>
+                <div className="error">Only Super Admin can manage companies.</div>
               ) : (
                 <>
                   {companyMessage && <div className="status">{companyMessage}</div>}
@@ -866,71 +829,29 @@ export default function App() {
                   {showCompanyForm && (
                     <form className="company-form" onSubmit={addCompany}>
                       <h3>Register New Company</h3>
-                      <p className="muted">
-                        Create the company's login account and workspace.
-                      </p>
+                      <p className="muted">Create the company's login account and workspace.</p>
 
                       <label>Company Name *</label>
-                      <input
-                        value={companyForm.name}
-                        onChange={e => setCompanyForm({...companyForm, name: e.target.value})}
-                        placeholder="Enter company name"
-                        required
-                      />
+                      <input value={companyForm.name} onChange={e => setCompanyForm({...companyForm, name: e.target.value})} required placeholder="Enter company name" />
 
                       <label>Company Gmail *</label>
-                      <input
-                        type="email"
-                        value={companyForm.email}
-                        onChange={e => setCompanyForm({...companyForm, email: e.target.value})}
-                        placeholder="company@gmail.com"
-                        autoComplete="off"
-                        required
-                      />
+                      <input type="email" value={companyForm.email} onChange={e => setCompanyForm({...companyForm, email: e.target.value})} required placeholder="company@gmail.com" autoComplete="off" />
 
                       <label>Company Login Password *</label>
-                      <input
-                        type="password"
-                        value={companyForm.password}
-                        onChange={e => setCompanyForm({...companyForm, password: e.target.value})}
-                        placeholder="Minimum 8 characters"
-                        autoComplete="new-password"
-                        minLength={8}
-                        required
-                      />
+                      <input type="password" value={companyForm.password} onChange={e => setCompanyForm({...companyForm, password: e.target.value})} required minLength={8} placeholder="Minimum 8 characters" autoComplete="new-password" />
 
                       <label>Phone Number</label>
-                      <input
-                        value={companyForm.phone}
-                        onChange={e => setCompanyForm({...companyForm, phone: e.target.value})}
-                        placeholder="Enter phone number"
-                      />
+                      <input value={companyForm.phone} onChange={e => setCompanyForm({...companyForm, phone: e.target.value})} placeholder="Enter phone number" />
 
                       <label>Address</label>
-                      <input
-                        value={companyForm.address}
-                        onChange={e => setCompanyForm({...companyForm, address: e.target.value})}
-                        placeholder="Enter company address"
-                      />
+                      <input value={companyForm.address} onChange={e => setCompanyForm({...companyForm, address: e.target.value})} placeholder="Enter company address" />
 
                       <label>Base Currency</label>
-                      <input
-                        value={companyForm.baseCurrent}
-                        onChange={e => setCompanyForm({...companyForm, baseCurrent: e.target.value})}
-                        placeholder="Example: USD"
-                      />
+                      <input value={companyForm.baseCurrent} onChange={e => setCompanyForm({...companyForm, baseCurrent: e.target.value})} placeholder="Example: USD" />
 
                       <div className="form-actions">
-                        <button type="submit" className="primary" disabled={companySaving}>
-                          {companySaving ? "Creating account..." : "Register Company"}
-                        </button>
-                        <button
-                          type="button"
-                          className="outline"
-                          onClick={() => setShowCompanyForm(false)}
-                        >
-                          Cancel
-                        </button>
+                        <button type="submit" className="primary" disabled={companySaving}>{companySaving ? "Creating account..." : "Register Company"}</button>
+                        <button type="button" className="outline" onClick={() => setShowCompanyForm(false)}>Cancel</button>
                       </div>
                     </form>
                   )}
@@ -938,31 +859,20 @@ export default function App() {
                   <div className="companies-list">
                     <div className="panel-head">
                       <h3>Registered Companies</h3>
-                      <button className="outline" onClick={loadCompanies} disabled={companyLoading}>
-                        <RefreshCw size={15} /> Refresh
-                      </button>
+                      <button className="outline" onClick={loadCompanies} disabled={companyLoading}><RefreshCw size={15} /> Refresh</button>
                     </div>
-
-                    {companyLoading ? (
-                      <p className="muted">Loading companies...</p>
-                    ) : companies.length === 0 ? (
-                      <p className="muted">No companies registered yet.</p>
-                    ) : (
+                    {companyLoading ? <p className="muted">Loading companies...</p> :
+                      companies.length === 0 ? <p className="muted">No companies registered yet.</p> :
                       companies.map(company => (
                         <article className="profile-line" key={company.id}>
                           <div className="profile-icon"><Building /></div>
                           <div>
                             <b>{company.name}</b>
-                            <small>
-                              {company.email || "No email"} · {company.phone || "No phone"}
-                            </small>
-                            <small>
-                              {company.adress || "No address"} · {company.base_currency || "No currency"}
-                            </small>
+                            <small>{company.email || "No email"} · {company.phone || "No phone"}</small>
+                            <small>{company.adress || "No address"} · {company.base_currency || "No currency"}</small>
                           </div>
                         </article>
-                      ))
-                    )}
+                      ))}
                   </div>
                 </>
               )}
@@ -970,25 +880,13 @@ export default function App() {
           ) : page === "Inventory" ? (
             <section className="panel">
               <div className="panel-head">
-                <div>
-                  <h3>Inventory Management</h3>
-                  <p className="muted">
-                    Add, update and manage your company's products and stock.
-                  </p>
+                <div><h3>Inventory Management</h3>
+                  <p className="muted">Add, update and manage your company's products and stock.</p>
                 </div>
-
-                {profile?.role === "company_admin" && (
-                  <button className="primary" onClick={openNewProductForm}>
-                    <Plus size={17} /> Add Product
-                  </button>
-                )}
+                {profile?.role === "company_admin" && <button className="primary" onClick={openNewProductForm}><Plus size={17} /> Add Product</button>}
               </div>
 
-              {profile?.role !== "company_admin" ? (
-                <div className="error">
-                  Inventory is managed from a company administrator account.
-                </div>
-              ) : (
+              {profile?.role !== "company_admin" ? <div className="error">Inventory is managed from a company administrator account.</div> : (
                 <>
                   {productMessage && <div className="status">{productMessage}</div>}
                   {productError && <div className="error">{productError}</div>}
@@ -996,89 +894,23 @@ export default function App() {
                   {showProductForm && (
                     <form className="company-form" onSubmit={saveProduct}>
                       <h3>{editingProduct ? "Edit Product" : "Add New Product"}</h3>
-
                       <label>Product Name *</label>
-                      <input
-                        value={productForm.name}
-                        onChange={e => setProductForm({...productForm, name: e.target.value})}
-                        placeholder="Example: Shirt"
-                        required
-                      />
-
+                      <input value={productForm.name} onChange={e => setProductForm({...productForm, name: e.target.value})} required placeholder="Example: Shirt" />
                       <label>Product Number / SKU</label>
-                      <input
-                        value={productForm.sku}
-                        onChange={e => setProductForm({...productForm, sku: e.target.value})}
-                        placeholder="Optional product code"
-                      />
-
+                      <input value={productForm.sku} onChange={e => setProductForm({...productForm, sku: e.target.value})} placeholder="Optional product code" />
                       <label>Description</label>
-                      <input
-                        value={productForm.description}
-                        onChange={e => setProductForm({...productForm, description: e.target.value})}
-                        placeholder="Product details"
-                      />
-
+                      <input value={productForm.description} onChange={e => setProductForm({...productForm, description: e.target.value})} placeholder="Product details" />
                       <label>Purchase Price *</label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={productForm.cost_price}
-                        onChange={e => setProductForm({...productForm, cost_price: e.target.value})}
-                        placeholder="0.00"
-                        required
-                      />
-
+                      <input type="number" min="0" step="0.01" value={productForm.cost_price} onChange={e => setProductForm({...productForm, cost_price: e.target.value})} required placeholder="0.00" />
                       <label>Selling Price *</label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={productForm.selling_price}
-                        onChange={e => setProductForm({...productForm, selling_price: e.target.value})}
-                        placeholder="0.00"
-                        required
-                      />
-
+                      <input type="number" min="0" step="0.01" value={productForm.selling_price} onChange={e => setProductForm({...productForm, selling_price: e.target.value})} required placeholder="0.00" />
                       <label>Quantity in Stock *</label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={productForm.stock_quantity}
-                        onChange={e => setProductForm({...productForm, stock_quantity: e.target.value})}
-                        placeholder="0"
-                        required
-                      />
-
+                      <input type="number" min="0" step="1" value={productForm.stock_quantity} onChange={e => setProductForm({...productForm, stock_quantity: e.target.value})} required placeholder="0" />
                       <label>Low Stock Alert</label>
-                      <input
-                        type="number"
-                        min="0"
-                        step="1"
-                        value={productForm.low_stock_alert}
-                        onChange={e => setProductForm({...productForm, low_stock_alert: e.target.value})}
-                        placeholder="5"
-                      />
-
+                      <input type="number" min="0" step="1" value={productForm.low_stock_alert} onChange={e => setProductForm({...productForm, low_stock_alert: e.target.value})} placeholder="5" />
                       <div className="form-actions">
-                        <button className="primary" type="submit" disabled={productSaving}>
-                          <Save size={16} />
-                          {productSaving ? "Saving..." : editingProduct ? "Update Product" : "Save Product"}
-                        </button>
-
-                        <button
-                          className="outline"
-                          type="button"
-                          onClick={() => {
-                            setShowProductForm(false);
-                            setEditingProduct(null);
-                            setProductForm(emptyProduct);
-                          }}
-                        >
-                          Cancel
-                        </button>
+                        <button className="primary" type="submit" disabled={productSaving}><Save size={16} />{productSaving ? "Saving..." : editingProduct ? "Update Product" : "Save Product"}</button>
+                        <button className="outline" type="button" onClick={() => {setShowProductForm(false); setEditingProduct(null); setProductForm(emptyProduct);}}>Cancel</button>
                       </div>
                     </form>
                   )}
@@ -1086,60 +918,26 @@ export default function App() {
                   <div className="companies-list">
                     <div className="panel-head">
                       <h3>Products ({products.length})</h3>
-                      <button className="outline" onClick={loadProducts} disabled={productLoading}>
-                        <RefreshCw size={15} /> Refresh
-                      </button>
+                      <button className="outline" onClick={loadProducts} disabled={productLoading}><RefreshCw size={15} /> Refresh</button>
                     </div>
-
-                    <input
-                      value={productSearch}
-                      onChange={e => setProductSearch(e.target.value)}
-                      placeholder="Search product name or code..."
-                    />
-
-                    {productLoading ? (
-                      <p className="muted">Loading products...</p>
-                    ) : filteredProducts.length === 0 ? (
-                      <p className="muted">No products found. Add your first product.</p>
-                    ) : (
+                    <input value={productSearch} onChange={e => setProductSearch(e.target.value)} placeholder="Search product name or code..." />
+                    {productLoading ? <p className="muted">Loading products...</p> :
+                      filteredProducts.length === 0 ? <p className="muted">No products found. Add your first product.</p> :
                       filteredProducts.map(product => (
                         <article className="profile-line" key={product.id}>
                           <div className="profile-icon"><Package /></div>
                           <div style={{flex: 1, minWidth: 0}}>
                             <b>{product.name}</b>
-                            <small>
-                              Code: {product.sku || "—"} · Stock: {product.stock_quantity}
-                            </small>
-                            <small>
-                              Purchase: {Number(product.cost_price).toLocaleString()} ·
-                              Selling: {Number(product.selling_price).toLocaleString()}
-                            </small>
-                            <small>
-                              {product.stock_quantity <= product.low_stock_alert
-                                ? "Low stock warning"
-                                : "Stock available"}
-                            </small>
+                            <small>Code: {product.sku || "—"} · Stock: {product.stock_quantity}</small>
+                            <small>Purchase: {Number(product.cost_price).toLocaleString()} · Selling: {Number(product.selling_price).toLocaleString()}</small>
+                            <small>{product.stock_quantity <= product.low_stock_alert ? "Low stock warning" : "Stock available"}</small>
                           </div>
-
                           <div style={{display: "flex", gap: 8}}>
-                            <button
-                              className="outline"
-                              title="Edit product"
-                              onClick={() => openEditProductForm(product)}
-                            >
-                              <Pencil size={16} />
-                            </button>
-                            <button
-                              className="outline"
-                              title="Delete product"
-                              onClick={() => deleteProduct(product)}
-                            >
-                              <Trash2 size={16} />
-                            </button>
+                            <button className="outline" title="Edit product" onClick={() => openEditProductForm(product)}><Pencil size={16} /></button>
+                            <button className="outline" title="Delete product" onClick={() => deleteProduct(product)}><Trash2 size={16} /></button>
                           </div>
                         </article>
-                      ))
-                    )}
+                      ))}
                   </div>
                 </>
               )}
@@ -1147,25 +945,13 @@ export default function App() {
           ) : page === "Customers" ? (
             <section className="panel">
               <div className="panel-head">
-                <div>
-                  <h3>Customer Management</h3>
-                  <p className="muted">
-                    Manage your business customers and their contact details.
-                  </p>
+                <div><h3>Customer Management</h3>
+                  <p className="muted">Manage your business customers and their contact details.</p>
                 </div>
-
-                {profile?.role === "company_admin" && (
-                  <button className="primary" onClick={openNewCustomerForm}>
-                    <Plus size={17} /> Add Customer
-                  </button>
-                )}
+                {profile?.role === "company_admin" && <button className="primary" onClick={openNewCustomerForm}><Plus size={17} /> Add Customer</button>}
               </div>
 
-              {profile?.role !== "company_admin" ? (
-                <div className="error">
-                  Customers are managed from a company administrator account.
-                </div>
-              ) : (
+              {profile?.role !== "company_admin" ? <div className="error">Customers are managed from a company administrator account.</div> : (
                 <>
                   {customerMessage && <div className="status">{customerMessage}</div>}
                   {customerError && <div className="error">{customerError}</div>}
@@ -1173,60 +959,15 @@ export default function App() {
                   {showCustomerForm && (
                     <form className="company-form" onSubmit={saveCustomer}>
                       <h3>{editingCustomer ? "Edit Customer" : "Add New Customer"}</h3>
-
                       <label>Customer Name *</label>
-                      <input
-                        value={customerForm.name}
-                        onChange={e => setCustomerForm({
-                          ...customerForm,
-                          name: e.target.value
-                        })}
-                        placeholder="Enter customer name"
-                        required
-                      />
-
+                      <input value={customerForm.name} onChange={e => setCustomerForm({...customerForm, name: e.target.value})} required placeholder="Enter customer name" />
                       <label>Phone Number</label>
-                      <input
-                        type="tel"
-                        value={customerForm.phone}
-                        onChange={e => setCustomerForm({
-                          ...customerForm,
-                          phone: e.target.value
-                        })}
-                        placeholder="Enter phone number"
-                      />
-
+                      <input type="tel" value={customerForm.phone} onChange={e => setCustomerForm({...customerForm, phone: e.target.value})} placeholder="Enter phone number" />
                       <label>Address</label>
-                      <input
-                        value={customerForm.address}
-                        onChange={e => setCustomerForm({
-                          ...customerForm,
-                          address: e.target.value
-                        })}
-                        placeholder="Enter customer address"
-                      />
-
+                      <input value={customerForm.address} onChange={e => setCustomerForm({...customerForm, address: e.target.value})} placeholder="Enter customer address" />
                       <div className="form-actions">
-                        <button className="primary" type="submit" disabled={customerSaving}>
-                          <Save size={16} />
-                          {customerSaving
-                            ? "Saving..."
-                            : editingCustomer
-                              ? "Update Customer"
-                              : "Save Customer"}
-                        </button>
-
-                        <button
-                          className="outline"
-                          type="button"
-                          onClick={() => {
-                            setShowCustomerForm(false);
-                            setEditingCustomer(null);
-                            setCustomerForm(emptyCustomer);
-                          }}
-                        >
-                          Cancel
-                        </button>
+                        <button className="primary" type="submit" disabled={customerSaving}><Save size={16} />{customerSaving ? "Saving..." : editingCustomer ? "Update Customer" : "Save Customer"}</button>
+                        <button className="outline" type="button" onClick={() => {setShowCustomerForm(false); setEditingCustomer(null); setCustomerForm(emptyCustomer);}}>Cancel</button>
                       </div>
                     </form>
                   )}
@@ -1234,59 +975,89 @@ export default function App() {
                   <div className="companies-list">
                     <div className="panel-head">
                       <h3>Customers ({customers.length})</h3>
-
-                      <button
-                        className="outline"
-                        onClick={loadCustomers}
-                        disabled={customerLoading}
-                      >
-                        <RefreshCw size={15} /> Refresh
-                      </button>
+                      <button className="outline" onClick={loadCustomers} disabled={customerLoading}><RefreshCw size={15} /> Refresh</button>
                     </div>
-
-                    <input
-                      value={customerSearch}
-                      onChange={e => setCustomerSearch(e.target.value)}
-                      placeholder="Search customer name or phone..."
-                    />
-
-                    {customerLoading ? (
-                      <p className="muted">Loading customers...</p>
-                    ) : filteredCustomers.length === 0 ? (
-                      <p className="muted">
-                        No customers found. Add your first customer.
-                      </p>
-                    ) : (
+                    <input value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} placeholder="Search customer name or phone..." />
+                    {customerLoading ? <p className="muted">Loading customers...</p> :
+                      filteredCustomers.length === 0 ? <p className="muted">No customers found. Add your first customer.</p> :
                       filteredCustomers.map(customer => (
                         <article className="profile-line" key={customer.id}>
                           <div className="profile-icon"><Users /></div>
-
                           <div style={{flex: 1, minWidth: 0}}>
                             <b>{customer.name}</b>
                             <small>{customer.phone || "No phone number"}</small>
                             <small>{customer.address || "No address"}</small>
                           </div>
-
                           <div style={{display: "flex", gap: 8}}>
-                            <button
-                              className="outline"
-                              title="Edit customer"
-                              onClick={() => editCustomer(customer)}
-                            >
-                              <Pencil size={16} />
-                            </button>
-
-                            <button
-                              className="outline"
-                              title="Delete customer"
-                              onClick={() => deleteCustomer(customer)}
-                            >
-                              <Trash2 size={16} />
-                            </button>
+                            <button className="outline" title="Edit customer" onClick={() => editCustomer(customer)}><Pencil size={16} /></button>
+                            <button className="outline" title="Delete customer" onClick={() => deleteCustomer(customer)}><Trash2 size={16} /></button>
                           </div>
                         </article>
-                      ))
-                    )}
+                      ))}
+                  </div>
+                </>
+              )}
+            </section>
+          ) : page === "Suppliers" ? (
+            <section className="panel">
+              <div className="panel-head">
+                <div><h3>Supplier Management</h3>
+                  <p className="muted">Manage the people and businesses that supply your products.</p>
+                </div>
+                {profile?.role === "company_admin" && <button className="primary" onClick={openNewSupplierForm}><Plus size={17} /> Add Supplier</button>}
+              </div>
+
+              {profile?.role !== "company_admin" ? <div className="error">Suppliers are managed from a company administrator account.</div> : (
+                <>
+                  {supplierMessage && <div className="status">{supplierMessage}</div>}
+                  {supplierError && <div className="error">{supplierError}</div>}
+
+                  {showSupplierForm && (
+                    <form className="company-form" onSubmit={saveSupplier}>
+                      <h3>{editingSupplier ? "Edit Supplier" : "Add New Supplier"}</h3>
+
+                      <label>Supplier Name *</label>
+                      <input value={supplierForm.name} onChange={e => setSupplierForm({...supplierForm, name: e.target.value})} placeholder="Enter supplier or business name" required />
+
+                      <label>Phone Number</label>
+                      <input type="tel" value={supplierForm.phone} onChange={e => setSupplierForm({...supplierForm, phone: e.target.value})} placeholder="Enter supplier phone number" />
+
+                      <label>Address</label>
+                      <input value={supplierForm.address} onChange={e => setSupplierForm({...supplierForm, address: e.target.value})} placeholder="Enter supplier address" />
+
+                      <div className="form-actions">
+                        <button className="primary" type="submit" disabled={supplierSaving}>
+                          <Save size={16} />{supplierSaving ? "Saving..." : editingSupplier ? "Update Supplier" : "Save Supplier"}
+                        </button>
+                        <button className="outline" type="button" onClick={() => {setShowSupplierForm(false); setEditingSupplier(null); setSupplierForm(emptySupplier);}}>Cancel</button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div className="companies-list">
+                    <div className="panel-head">
+                      <h3>Suppliers ({suppliers.length})</h3>
+                      <button className="outline" onClick={loadSuppliers} disabled={supplierLoading}><RefreshCw size={15} /> Refresh</button>
+                    </div>
+
+                    <input value={supplierSearch} onChange={e => setSupplierSearch(e.target.value)} placeholder="Search supplier name or phone..." />
+
+                    {supplierLoading ? <p className="muted">Loading suppliers...</p> :
+                      filteredSuppliers.length === 0 ? <p className="muted">No suppliers found. Add your first supplier.</p> :
+                      filteredSuppliers.map(supplier => (
+                        <article className="profile-line" key={supplier.id}>
+                          <div className="profile-icon"><Truck /></div>
+                          <div style={{flex: 1, minWidth: 0}}>
+                            <b>{supplier.name}</b>
+                            <small>{supplier.phone || "No phone number"}</small>
+                            <small>{supplier.address || "No address"}</small>
+                          </div>
+                          <div style={{display: "flex", gap: 8}}>
+                            <button className="outline" title="Edit supplier" onClick={() => editSupplier(supplier)}><Pencil size={16} /></button>
+                            <button className="outline" title="Delete supplier" onClick={() => deleteSupplier(supplier)}><Trash2 size={16} /></button>
+                          </div>
+                        </article>
+                      ))}
                   </div>
                 </>
               )}
@@ -1295,19 +1066,14 @@ export default function App() {
             <section className="panel empty-panel">
               <div className="empty-icon"><Settings size={26} /></div>
               <h3>{page} module</h3>
-              <p className="muted">
-                This module will be connected in the next development stage.
-              </p>
-              <button className="primary" onClick={() => setPage("Dashboard")}>
-                Back to dashboard
-              </button>
+              <p className="muted">This module will be connected in the next development stage.</p>
+              <button className="primary" onClick={() => setPage("Dashboard")}>Back to dashboard</button>
             </section>
           )}
 
           <footer>
             © {new Date().getFullYear()} DALXE CREATIVE
-            <span> · </span>
-            Business Management Platform
+            <span> · </span> Business Management Platform
           </footer>
         </div>
       </main>
