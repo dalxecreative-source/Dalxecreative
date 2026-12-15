@@ -78,6 +78,7 @@ export default function App() {
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, next) => {
         setSession(next);
+
         if (!next) {
           setProfile(null);
           setCompanies([]);
@@ -204,12 +205,30 @@ export default function App() {
           }
         });
 
+      console.log("REGISTER ERROR:", registerError);
+      console.log("FUNCTION RESPONSE:", result);
+
       if (registerError || result?.error || !result?.success) {
-        setCompanyError(
+        let message =
+          result?.details ||
           result?.error ||
           registerError?.message ||
-          "Company registration failed."
-        );
+          "Company registration failed.";
+
+        if (registerError?.context) {
+          try {
+            const response = await registerError.context.json();
+
+            message =
+              response?.details ||
+              response?.error ||
+              message;
+          } catch {
+            // Keep the existing error message
+          }
+        }
+
+        setCompanyError(message);
       } else {
         setCompanyMessage("Company registered successfully.");
 
@@ -223,11 +242,15 @@ export default function App() {
         });
 
         setShowCompanyForm(false);
+
         await loadCompanies();
         await loadDashboard();
       }
     } catch (err) {
-      setCompanyError(err.message || "Company registration failed.");
+      console.error("COMPANY REGISTRATION ERROR:", err);
+      setCompanyError(
+        err?.message || "Company registration failed."
+      );
     } finally {
       setCompanySaving(false);
     }
@@ -342,10 +365,12 @@ export default function App() {
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`}>
         <div className="brand">
           <div className="brand-mark small">D</div>
+
           <div>
             <b>DALXE</b>
             <small>CREATIVE</small>
           </div>
+
           <button
             className="close-menu"
             onClick={() => setMobileOpen(false)}
@@ -420,9 +445,11 @@ export default function App() {
           <div className="welcome-row">
             <div>
               <p className="eyebrow">OVERVIEW</p>
+
               <h1>
                 {page === "Dashboard" ? "Business dashboard" : page}
               </h1>
+
               <p className="muted">
                 Manage your operations from one simple workspace.
               </p>
@@ -440,11 +467,13 @@ export default function App() {
                 <div>
                   <p>YOUR BUSINESS, ORGANIZED</p>
                   <h2>Everything in one place.</h2>
+
                   <span>
                     Track companies, customers, stock and sales
                     with DALXE CREATIVE.
                   </span>
                 </div>
+
                 <div className="banner-icon">
                   <CircleDollarSign size={48} />
                 </div>
@@ -455,10 +484,12 @@ export default function App() {
                   <article className="stat-card" key={name}>
                     <div className="stat-top">
                       <span>{name}</span>
+
                       <div className="stat-icon">
                         <Icon size={19} />
                       </div>
                     </div>
+
                     <strong>{value}</strong>
                     <small>{desc}</small>
                   </article>
@@ -469,10 +500,12 @@ export default function App() {
                 <div className="panel-head">
                   <div>
                     <h3>Welcome back</h3>
+
                     <p className="muted">
                       Your DALXE CREATIVE account is connected.
                     </p>
                   </div>
+
                   <span className="status">
                     <i /> Connected
                   </span>
@@ -488,16 +521,19 @@ export default function App() {
                   <div className="profile-icon">
                     <Wallet />
                   </div>
+
                   <div>
                     <b>
                       {profile?.full_name || session.user.email || "DALXE"}
                     </b>
+
                     <small>
                       {profile?.role || "Account"}
                       {profile?.company_id
                         ? " · Company workspace"
                         : " · Platform workspace"}
                     </small>
+
                     <small>
                       User ID: {session.user.id}
                     </small>
@@ -510,6 +546,7 @@ export default function App() {
               <div className="panel-head">
                 <div>
                   <h3>Company Management</h3>
+
                   <p className="muted">
                     Register and manage business workspaces.
                   </p>
@@ -557,11 +594,13 @@ export default function App() {
                   {showCompanyForm && (
                     <form className="company-form" onSubmit={addCompany}>
                       <h3>Register New Company</h3>
+
                       <p className="muted">
                         Create the company's login account and workspace.
                       </p>
 
                       <label>Company Name *</label>
+
                       <input
                         value={companyForm.name}
                         onChange={e => setCompanyForm({
@@ -573,6 +612,7 @@ export default function App() {
                       />
 
                       <label>Company Gmail *</label>
+
                       <input
                         type="email"
                         value={companyForm.email}
@@ -586,6 +626,7 @@ export default function App() {
                       />
 
                       <label>Company Login Password *</label>
+
                       <input
                         type="password"
                         value={companyForm.password}
@@ -600,6 +641,7 @@ export default function App() {
                       />
 
                       <label>Phone Number</label>
+
                       <input
                         value={companyForm.phone}
                         onChange={e => setCompanyForm({
@@ -610,6 +652,7 @@ export default function App() {
                       />
 
                       <label>Address</label>
+
                       <input
                         value={companyForm.address}
                         onChange={e => setCompanyForm({
@@ -620,6 +663,7 @@ export default function App() {
                       />
 
                       <label>Base Currency</label>
+
                       <input
                         value={companyForm.baseCurrent}
                         onChange={e => setCompanyForm({
@@ -635,7 +679,9 @@ export default function App() {
                           className="primary"
                           disabled={companySaving}
                         >
-                          {companySaving ? "Creating account..." : "Register Company"}
+                          {companySaving
+                            ? "Creating account..."
+                            : "Register Company"}
                         </button>
 
                         <button
@@ -652,6 +698,7 @@ export default function App() {
                   <div className="companies-list">
                     <div className="panel-head">
                       <h3>Registered Companies</h3>
+
                       <button
                         className="outline"
                         onClick={loadCompanies}
@@ -674,13 +721,16 @@ export default function App() {
                           <div className="profile-icon">
                             <Building />
                           </div>
+
                           <div>
                             <b>{company.name}</b>
+
                             <small>
                               {company.email || "No email"}
                               {" · "}
                               {company.phone || "No phone"}
                             </small>
+
                             <small>
                               {company.adress || "No address"}
                               {" · "}
@@ -699,12 +749,15 @@ export default function App() {
               <div className="empty-icon">
                 <Settings size={26} />
               </div>
+
               <h3>{page} module</h3>
+
               <p className="muted">
                 This module is prepared in the navigation.
                 Its full data-entry workflow will be connected
                 in the next development stage.
               </p>
+
               <button
                 className="primary"
                 onClick={() => setPage("Dashboard")}
