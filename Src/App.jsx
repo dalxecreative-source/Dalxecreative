@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Building2, Users, Package, ShoppingCart, HandCoins,
   Truck, FileText, BarChart3, Settings, LogOut, Menu, X, Search,
   Bell, RefreshCw, ShieldCheck, Wallet, CircleDollarSign, Plus,
-  Building, Mail, Phone, MapPin
+  Building
 } from "lucide-react";
 import { supabase } from "./lib/Supabase.js";
 
@@ -31,6 +31,7 @@ export default function App() {
   const [page, setPage] = useState("Dashboard");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [profile, setProfile] = useState(null);
+  const [profileError, setProfileError] = useState("");
 
   const [companies, setCompanies] = useState([]);
   const [companyLoading, setCompanyLoading] = useState(false);
@@ -55,20 +56,44 @@ export default function App() {
   });
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
+    let mounted = true;
+
+    async function checkSession() {
+      const { data, error: sessionError } =
+        await supabase.auth.getSession();
+
+      if (!mounted) return;
+
+      if (sessionError) {
+        setError(sessionError.message);
+      }
+
       setSession(data.session);
       setChecking(false);
-    });
+    }
+
+    checkSession();
 
     const { data: listener } = supabase.auth.onAuthStateChange(
-      (_event, next) => setSession(next)
+      (_event, next) => {
+        setSession(next);
+        if (!next) {
+          setProfile(null);
+          setCompanies([]);
+        }
+      }
     );
 
-    return () => listener.subscription.unsubscribe();
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
-    if (session?.user) loadDashboard();
+    if (session?.user) {
+      loadDashboard();
+    }
   }, [session]);
 
   useEffect(() => {
@@ -80,11 +105,23 @@ export default function App() {
   async function loadDashboard() {
     if (!session?.user) return;
 
-    const { data: p } = await supabase
+    setProfileError("");
+
+    const { data: p, error: profileFetchError } = await supabase
       .from("profiles")
       .select("full_name, role, company_id, username")
       .eq("id", session.user.id)
       .maybeSingle();
+
+    if (profileFetchError) {
+      console.error("Profile error:", profileFetchError.message);
+      setProfile(null);
+      setProfileError(profileFetchError.message);
+      return;
+    }
+
+    console.log("Logged-in ID:", session.user.id);
+    console.log("Profile:", p);
 
     setProfile(p || null);
 
@@ -199,6 +236,7 @@ export default function App() {
     await supabase.auth.signOut();
     setProfile(null);
     setCompanies([]);
+    setProfileError("");
   }
 
   if (checking) {
@@ -419,6 +457,12 @@ export default function App() {
                   </span>
                 </div>
 
+                {profileError && (
+                  <div className="error">
+                    Profile could not be loaded: {profileError}
+                  </div>
+                )}
+
                 <div className="profile-line">
                   <div className="profile-icon">
                     <Wallet />
@@ -432,6 +476,9 @@ export default function App() {
                       {profile?.company_id
                         ? " · Company workspace"
                         : " · Platform workspace"}
+                    </small>
+                    <small>
+                      User ID: {session.user.id}
                     </small>
                   </div>
                 </div>
@@ -462,9 +509,19 @@ export default function App() {
                 )}
               </div>
 
+              {profileError && (
+                <div className="error">
+                  Profile error: {profileError}
+                </div>
+              )}
+
               {profile?.role !== "super_admin" ? (
                 <div className="error">
                   Only Super Admin can manage companies.
+                  <br />
+                  Current role: {profile?.role || "Profile not loaded"}
+                  <br />
+                  Logged-in ID: {session.user.id}
                 </div>
               ) : (
                 <>
