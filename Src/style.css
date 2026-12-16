@@ -27,7 +27,11 @@ html, body {
 
 body { background: #f4f7fc; }
 
-button, input, select, textarea { font: inherit; max-width: 100%; }
+button, input, select, textarea {
+  font: inherit;
+  max-width: 100%;
+}
+
 button { cursor: pointer; transition: .2s ease; }
 
 select, textarea {
@@ -610,29 +614,24 @@ footer span { padding: 0 6px; }
   .content { padding: 25px; }
 }
 
-/* MOBILE BOTTOM NAVIGATION */
+/* MOBILE */
 
 @media (max-width: 650px) {
   .sidebar {
     position: fixed;
-    top: auto;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    inset: auto 0 0 0;
     width: 100%;
     height: auto;
     min-height: 72px;
     padding: 7px 5px calc(7px + env(safe-area-inset-bottom));
     display: flex;
     flex-direction: column;
-    background: rgba(16, 27, 48, .97);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border-top: 1px solid #ffffff18;
+    background: #101b30;
+    border-top: 1px solid #ffffff20;
     border-radius: 17px 17px 0 0;
-    box-shadow: 0 -8px 30px rgba(12, 25, 50, .18);
+    box-shadow: 0 -8px 30px rgba(12,25,50,.2);
     transform: none !important;
-    z-index: 20;
+    z-index: 100;
   }
 
   .sidebar .brand,
@@ -646,7 +645,6 @@ footer span { padding: 0 6px; }
     display: flex;
     flex-direction: row;
     align-items: center;
-    justify-content: flex-start;
     width: 100%;
     gap: 3px;
     overflow-x: auto;
@@ -658,7 +656,7 @@ footer span { padding: 0 6px; }
   .sidebar nav::-webkit-scrollbar { display: none; }
 
   .nav-item {
-    flex: 1 0 68px;
+    flex: 0 0 68px;
     min-width: 68px;
     min-height: 57px;
     padding: 7px 3px;
@@ -670,7 +668,6 @@ footer span { padding: 0 6px; }
     gap: 5px;
     text-align: center;
     font-size: 9px;
-    font-weight: 600;
     color: #aebbd0;
     background: transparent;
     border-radius: 11px;
@@ -691,16 +688,14 @@ footer span { padding: 0 6px; }
   }
 
   .nav-item.active {
-    color: #fff;
+    color: white;
     background: linear-gradient(135deg, #3568ed, #244fc7);
     box-shadow: 0 4px 12px #3568ed45;
   }
 
-  .nav-item.active svg { color: #fff; }
-
   .main {
     margin-left: 0;
-    padding-bottom: 90px;
+    padding-bottom: 100px;
     min-height: 100vh;
   }
 
@@ -838,7 +833,7 @@ footer span { padding: 0 6px; }
 
   footer {
     font-size: 9px;
-    padding: 15px 0 15px;
+    padding: 15px 0;
     overflow-wrap: anywhere;
   }
 }
@@ -855,8 +850,6 @@ footer span { padding: 0 6px; }
   .banner-icon { width: 48px; height: 48px; }
   .welcome-row h1 { font-size: 19px; }
 
-  .sidebar { min-height: 68px; }
-
   .nav-item {
     flex-basis: 63px;
     min-width: 63px;
@@ -865,101 +858,3 @@ footer span { padding: 0 6px; }
 
   .nav-item svg { width: 18px; height: 18px; }
 }
-/* DALXE MOBILE BOTTOM NAVIGATION */
-@media (max-width: 650px) {
-  .sidebar {
-    position: fixed;
-    top: auto;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100%;
-    height: auto;
-    min-height: 72px;
-    padding: 7px 5px calc(7px + env(safe-area-inset-bottom));
-    display: flex;
-    flex-direction: column;
-    background: rgba(16, 27, 48, .97);
-    backdrop-filter: blur(18px);
-    border-top: 1px solid #ffffff18;
-    border-radius: 17px 17px 0 0;
-    box-shadow: 0 -8px 30px rgba(12, 25, 50, .18);
-    transform: none !important;
-    z-index: 20;
-  }
-
-  .sidebar .brand,
-  .sidebar .workspace-label,
-  .sidebar .sidebar-bottom,
-  .sidebar .close-menu {
-    display: none !important;
-  }
-
-  .sidebar nav {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    width: 100%;
-    gap: 3px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-  }
-
-  .sidebar nav::-webkit-scrollbar {
-    display: none;
-  }
-
-  .nav-item {
-    flex: 0 0 68px;
-    min-width: 68px;
-    min-height: 57px;
-    padding: 7px 3px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    gap: 5px;
-    text-align: center;
-    font-size: 9px;
-    border-radius: 11px;
-  }
-
-  .nav-item svg {
-    width: 19px;
-    height: 19px;
-    flex-shrink: 0;
-  }
-
-  .nav-item span {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .nav-item.active {
-    background: linear-gradient(135deg, #3568ed, #244fc7);
-    color: white;
-    box-shadow: 0 4px 12px #3568ed45;
-  }
-
-  .main {
-    margin-left: 0;
-    padding-bottom: 90px;
-    min-height: 100vh;
-  }
-
-  .menu-button,
-  .close-menu,
-  .scrim {
-    display: none !important;
-  }
-}
-
-@media (max-width: 370px) {
-  .nav-item {
-    flex-basis: 63px;
-    min-width: 63px;
-    font-size: 8px;
-  }
-    }
