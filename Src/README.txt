@@ -1,10 +1,9 @@
-DALXE CREATIVE update
+DALXE CREATIVE - Sales & Purchases product search update
 
-Replace only src/App.jsx with the App.jsx in this ZIP.
+Replace only this file in your GitHub project:
+src/App.jsx
 
 Changes:
-- Invoice eye button expands/collapses invoice details inside that invoice row.
-- Settings shows saved company information first; Edit opens the form.
-- Change Password button opens the password form; Cancel closes it.
-
-No database schema changes are required.
+- Sales: products remain hidden until you type in Search product.
+- Purchases: products remain hidden until you type in Search product.
+- Matching products appear as you type. Existing cart, stock, payment, and purchase behavior is preserved.
