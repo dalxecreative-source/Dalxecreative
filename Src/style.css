@@ -856,3 +856,194 @@ footer span {
     font-size: 19px;
   }
 }
+
+
+/* DALXE CREATIVE - MOBILE RESPONSIVE IMPROVEMENTS */
+
+html {
+  width: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  width: 100%;
+  overflow-x: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  max-width: 100%;
+}
+
+select,
+textarea {
+  width: 100%;
+  min-height: 46px;
+  border: 1px solid #e0e7f1;
+  border-radius: 11px;
+  padding: 10px 13px;
+  font: inherit;
+  background: #fff;
+  color: #24334b;
+}
+
+img,
+svg {
+  max-width: 100%;
+}
+
+@media (max-width: 650px) {
+  .content {
+    width: 100%;
+    max-width: 100%;
+    padding: 16px 12px 25px;
+  }
+
+  .topbar {
+    width: 100%;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .welcome-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .welcome-row > * {
+    max-width: 100%;
+  }
+
+  .welcome-banner {
+    width: 100%;
+    gap: 12px;
+    padding: 20px 15px;
+  }
+
+  .welcome-banner h2 {
+    font-size: 18px;
+    line-height: 1.4;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+
+  .stat-card {
+    min-width: 0;
+    padding: 13px 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .stat-card strong {
+    font-size: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .panel,
+  .company-form {
+    width: 100%;
+    min-width: 0;
+    padding: 14px;
+    border-radius: 13px;
+  }
+
+  .panel-head {
+    flex-wrap: wrap;
+  }
+
+  .profile-line {
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 9px;
+    padding: 13px 10px;
+  }
+
+  .profile-line > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .profile-line button {
+    min-height: 40px;
+  }
+
+  .company-form input,
+  .company-form select,
+  .company-form textarea,
+  input,
+  select,
+  textarea {
+    width: 100%;
+    min-width: 0;
+    min-height: 46px;
+    font-size: 16px;
+  }
+
+  .form-actions {
+    width: 100%;
+  }
+
+  .form-actions button,
+  .company-form > button,
+  .company-form .primary {
+    min-height: 45px;
+  }
+
+  .panel-head button,
+  .welcome-row button {
+    max-width: 100%;
+  }
+
+  table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    white-space: nowrap;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .login-wrap {
+    padding: 14px;
+  }
+
+  .login-card {
+    width: 100%;
+    padding: 25px 18px;
+    border-radius: 18px;
+  }
+
+  footer {
+    font-size: 9px;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 370px) {
+  .content {
+    padding-left: 9px;
+    padding-right: 9px;
+  }
+
+  .stats-grid {
+    gap: 7px;
+  }
+
+  .stat-card {
+    padding: 10px 8px;
+  }
+
+  .stat-card strong {
+    font-size: 18px;
+  }
+
+  .panel,
+  .company-form {
+    padding: 11px;
+  }
+}
+
